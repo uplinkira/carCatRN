@@ -1,5 +1,6 @@
-# carCatRN · HaQimi 哈气咪
+# 气味相册 · carCatRN
 
+App 名称：**气味相册**（设备品牌仍叫 HaQimi 哈气咪，BLE 广播名前缀就是 `HaQimi`）。
 React Native + TypeScript，一套代码同时出 **iOS / Android / Web**。
 开发总纲见 [`docs/plan/dev_plan.md`](docs/plan/dev_plan.md)。
 
@@ -47,10 +48,27 @@ npm install
 ```bash
 npm install -g eas-cli
 eas login
+
+# ⚠️ 容易漏的一步：先登记【要装 App 的那台 iPhone】的 UDID
+#    这里的 device 指 iPhone，和 ESP32 无关。
+#    苹果的 Ad Hoc 分发是白名单机制，没登记的手机装不上。
+eas device:create
+
 npm run build:dev:ios      # 首次 10~20 分钟
-# 装到真机后
-npm start                  # dev client 模式
+# 用 iPhone 的 Safari 打开 EAS 给的链接安装（Chrome 不行）
+
+npm start                  # dev client 模式，手机连本机 JS 服务器
 ```
+
+> 联调阶段其实**不建议走 EAS**。你人和设备都在现场，本地 Xcode 直装更快、
+> 增量编译 1~2 分钟、也不用登记 UDID：
+>
+> ```bash
+> npx expo prebuild --platform ios --clean
+> npx expo run:ios --device      # --device 指连着线的 iPhone
+> ```
+>
+> 完整步骤见 [真机联调手册](docs/plan/iphone_esp32_debug_guide.md)。
 
 需要：Mac + 付费或免费 Apple 开发者账号。
 免费账号签名 **7 天过期**，联调期间要反复重装。
