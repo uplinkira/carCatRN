@@ -1,0 +1,46 @@
+# ───────────── 依赖与构建产物 ─────────────
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# 原生工程由 `expo prebuild` 生成，不进版本库。
+# 要改原生配置请改 app.config.ts，不要直接改 ios/ android/ 里的文件——
+# 下次 prebuild --clean 会把你的改动全部冲掉。
+/ios
+/android
+
+# ───────────── 文档 ─────────────
+# 按团队约定，md 文档不进版本库。
+# ⚠️ 注意：docs/plan/ble_protocol.md（发给固件同事的协议约定）
+#    和 iphone_esp32_debug_guide.md（真机联调手册）也在里面，
+#    需要共享时请手动发送，或把这行注释掉。
+docs/
+
+# ───────────── 密钥与签名 ─────────────
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+.env
+.env.local
+google-services.json
+GoogleService-Info.plist
+
+# ───────────── 日志与临时文件 ─────────────
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.eslintcache
+
+# ───────────── 系统与编辑器 ─────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
