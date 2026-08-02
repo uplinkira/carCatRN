@@ -1,4 +1,4 @@
-/** 香精仓 + 香方库。对应 Swift 版 Features/Scents/ScentsView.swift */
+/** 香水 + 香方库。对应 Swift 版 Features/Scents/ScentsView.swift */
 import { Ionicons } from '@expo/vector-icons'
 import { Image } from 'expo-image'
 import { Pressable, StyleSheet, View } from 'react-native'
@@ -28,7 +28,7 @@ export default function ScentsScreen() {
           transition={240}
         />
         <View style={styles.heroText}>
-          <AppText token="displayL">香精仓</AppText>
+          <AppText token="displayL">香水</AppText>
           <AppText token="captionM" color={colors.textSecondary}>
             {lowBottles.length > 0
               ? `${lowBottles.length} 瓶余量偏低，建议补货`

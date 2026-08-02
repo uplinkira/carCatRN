@@ -54,7 +54,7 @@ export default function TabsLayout() {
         <Tabs.Screen
           name="scents"
           options={{
-            title: '香精',
+            title: '香水',
             // 给中央悬浮按钮留位
             tabBarItemStyle: { marginLeft: 64 },
             tabBarIcon: ({ color, size }) => (

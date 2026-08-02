@@ -6,5 +6,5 @@ module.exports = {
     '@typescript-eslint/no-explicit-any': 'error',
     'no-console': ['warn', { allow: ['warn', 'error'] }],
   },
-  ignorePatterns: ['/dist/*', '/ios/*', '/android/*', 'node_modules'],
+  ignorePatterns: ['/dist/*', '/ios/*', '/android/*', 'node_modules', 'expo-env.d.ts'],
 }
