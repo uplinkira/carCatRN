@@ -77,6 +77,9 @@ export interface DeviceTransport {
   /** 返回 true 表示指令已写出；false 表示未连接等前置条件不满足 */
   send(command: SprayCommand): Promise<boolean>
 
+  /** 发原始行（调试页用），自动补换行符 */
+  sendRaw(line: string): Promise<boolean>
+
   onConnectionChange(listener: ConnectionListener): Unsubscribe
   onDevicesChange(listener: DeviceListener): Unsubscribe
   onMessage(listener: MessageListener): Unsubscribe

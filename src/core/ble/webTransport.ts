@@ -25,7 +25,16 @@ import type { SprayCommand } from '@/models'
 import { Emitter } from '@/utils/emitter'
 import { makeId } from '@/utils/id'
 
-import { DEVICE_NAME_PREFIX, LEGACY, NUS, parseDeviceMessage, toHexFromText } from './protocol'
+import {
+  DEVICE_NAME_PREFIX,
+  LEGACY,
+  LineBuffer,
+  NUS,
+  buildRaw,
+  buildSpray,
+  parseLine,
+  toHexFromText,
+} from './protocol'
 import type { DeviceMessage } from './protocol'
 import type {
   BleLogEntry,
@@ -79,6 +88,8 @@ export class WebDeviceTransport implements DeviceTransport {
   private notifyChar: BluetoothRemoteGATTCharacteristic | null = null
   private onValueChanged: ((event: Event) => void) | null = null
   private onDisconnected: (() => void) | null = null
+  /** 按 \n 重组分包，见 protocol.ts */
+  private lineBuffer = new LineBuffer()
 
   private connectionEmitter = new Emitter<ConnectionState>()
   private devicesEmitter = new Emitter<DiscoveredDevice[]>()
@@ -252,7 +263,7 @@ export class WebDeviceTransport implements DeviceTransport {
 
     this.log('rx', text.trim(), toHexFromText(text))
 
-    const message = parseDeviceMessage(text)
+    const message = parseLine(text)
     if (!message) return
     if (message.kind === 'ready') {
       this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪' })
@@ -277,6 +288,7 @@ export class WebDeviceTransport implements DeviceTransport {
   }
 
   private cleanup(): void {
+    this.lineBuffer.reset()
     if (this.notifyChar && this.onValueChanged) {
       this.notifyChar.removeEventListener('characteristicvaluechanged', this.onValueChanged)
     }
@@ -290,13 +302,21 @@ export class WebDeviceTransport implements DeviceTransport {
   }
 
   async send(command: SprayCommand): Promise<boolean> {
+    return this.writeLine(buildSpray(command.slot))
+  }
+
+  async sendRaw(line: string): Promise<boolean> {
+    return this.writeLine(buildRaw(line))
+  }
+
+  private async writeLine(line: string): Promise<boolean> {
     const char = this.writeChar
     if (!char || !this.device?.gatt?.connected) {
       this.setState({ summary: '请先连接 HaQimi 设备' })
       return false
     }
 
-    const payload = new TextEncoder().encode(command.code)
+    const payload = new TextEncoder().encode(line)
     try {
       // 优先无响应写（速度快）；固件只声明了带响应写时回落
       if (char.properties.writeWithoutResponse) {
@@ -304,7 +324,8 @@ export class WebDeviceTransport implements DeviceTransport {
       } else {
         await char.writeValueWithResponse(payload)
       }
-      this.log('tx', command.code, toHexFromText(command.code))
+      const shown = line.trimEnd()
+      this.log('tx', shown, toHexFromText(shown))
       return true
     } catch (error) {
       const reason = describeError(error)

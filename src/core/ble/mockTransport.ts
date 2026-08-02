@@ -1,18 +1,19 @@
 /**
- * Mock 传输层：模拟一台行为正常的 HaQimi 设备。
+ * Mock 传输层：模拟一台按协议 v2 正常工作的 HaQimi 设备。
  *
  * 用途有两个，都很重要：
  * 1. 模拟器上没有蓝牙，UI 开发不能因此停摆
  * 2. 演示现场硬件翻车时，一个开关切过来继续演
  *
- * 时序刻意做得和真机接近（扫描 1.2s 出结果、连接 900ms、指令 400ms 回 ack），
- * 太快会让 UI 的 loading 态测不出来。
+ * **它严格按 docs/plan/ble_protocol.md 行事**：回 READY / ACK / DONE / BUSY，
+ * 喷香真的占用 10 秒。所以倒计时 UI、忙碌拒绝、按钮锁定这些都能在模拟器上测出来。
  */
 import type { SprayCommand } from '@/models'
 import { Emitter } from '@/utils/emitter'
 import { makeId } from '@/utils/id'
 
-import { parseDeviceMessage, toHexFromText } from './protocol'
+import { DEFAULT_SPRAY_MS, isSlot, parseLine, toHexFromText, type Slot } from './protocol'
+import type { DeviceMessage } from './protocol'
 import type {
   BleLogEntry,
   ConnectionState,
@@ -20,12 +21,13 @@ import type {
   DiscoveredDevice,
   Unsubscribe,
 } from './types'
-import type { DeviceMessage } from './protocol'
 
 const FAKE_DEVICES: DiscoveredDevice[] = [
   { id: 'mock-01', name: 'HaQimi-DEMO', rssi: -47, subtitle: 'RSSI -47 dBm · BLE UART（模拟）' },
   { id: 'mock-02', name: 'HaQimi-7F2A', rssi: -73, subtitle: 'RSSI -73 dBm · BLE UART（模拟）' },
 ]
+
+const MOCK_FIRMWARE = '0.9.0-mock'
 
 export class MockDeviceTransport implements DeviceTransport {
   readonly kind = 'mock' as const
@@ -38,7 +40,9 @@ export class MockDeviceTransport implements DeviceTransport {
   }
 
   private timers = new Set<ReturnType<typeof setTimeout>>()
-  private busyUntil = 0
+  /** 当前正在喷的槽位与结束时刻，用来模拟 BUSY */
+  private sprayingSlot: Slot | null = null
+  private sprayEndsAt = 0
 
   private connectionEmitter = new Emitter<ConnectionState>()
   private devicesEmitter = new Emitter<DiscoveredDevice[]>()
@@ -71,6 +75,8 @@ export class MockDeviceTransport implements DeviceTransport {
     }, ms)
     this.timers.add(timer)
   }
+
+  // ───────────────── 扫描与连接 ─────────────────
 
   async startScan(): Promise<void> {
     this.devicesEmitter.emit([])
@@ -108,14 +114,17 @@ export class MockDeviceTransport implements DeviceTransport {
 
     this.later(900, () => {
       this.setState({ status: 'connected', summary: `${target.name} 已连接，正在准备指令通道...` })
+      // 真设备也是连上后主动发 READY
       this.later(400, () => {
-        this.emitFromDevice('ready')
+        this.emitFromDevice(`READY ${MOCK_FIRMWARE} 3`)
         this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪（模拟）' })
       })
     })
   }
 
   async disconnect(): Promise<void> {
+    this.sprayingSlot = null
+    this.sprayEndsAt = 0
     this.setState({
       status: 'disconnected',
       summary: '已断开连接（模拟）',
@@ -125,31 +134,95 @@ export class MockDeviceTransport implements DeviceTransport {
     this.log('system', '断开连接（模拟）')
   }
 
+  // ───────────────── 指令 ─────────────────
+
   async send(command: SprayCommand): Promise<boolean> {
+    return this.sendRaw(`SPRAY ${command.slot}`)
+  }
+
+  async sendRaw(line: string): Promise<boolean> {
     if (this.state.status !== 'ready') {
       this.setState({ summary: '请先连接 HaQimi 设备' })
       return false
     }
 
-    this.log('tx', command.code)
+    const text = line.trim()
+    this.log('tx', text)
 
-    // 模拟设备忙：8 秒喷香期间再点会被忽略，和真固件行为一致
-    const now = Date.now()
-    if (now < this.busyUntil) {
-      this.later(300, () => this.emitFromDevice(`IGNORED command ${command.code}`))
-      return true
+    const parts = text.split(/\s+/)
+    const keyword = parts[0]?.toUpperCase() ?? ''
+    const arg = parts[1] ?? ''
+
+    // 模拟固件解析，回包时序也贴近真机
+    switch (keyword) {
+      case 'SPRAY':
+        this.handleSpray(arg)
+        break
+      case 'STOP':
+        this.handleStop()
+        break
+      case 'STATUS':
+        this.later(120, () => this.emitStatus())
+        break
+      case 'PING':
+        this.later(80, () => this.emitFromDevice('PONG'))
+        break
+      default:
+        this.later(120, () => this.emitFromDevice('ERR UNKNOWN'))
+        break
     }
-    this.busyUntil = now + 8_000
-
-    this.later(400, () => this.emitFromDevice(`OK command ${command.code}`))
     return true
+  }
+
+  private handleSpray(arg: string): void {
+    if (!isSlot(arg)) {
+      this.later(120, () => this.emitFromDevice('ERR SLOT'))
+      return
+    }
+
+    const remain = this.sprayEndsAt - Date.now()
+    if (this.sprayingSlot && remain > 0) {
+      // 正在喷，拒绝新指令但不打断当前这次
+      this.later(120, () => this.emitFromDevice(`BUSY ${Math.max(0, Math.round(remain))}`))
+      return
+    }
+
+    const slot = arg
+    this.sprayingSlot = slot
+    this.sprayEndsAt = Date.now() + DEFAULT_SPRAY_MS
+
+    this.later(150, () => this.emitFromDevice(`ACK ${slot} ${DEFAULT_SPRAY_MS}`))
+    this.later(DEFAULT_SPRAY_MS, () => {
+      if (this.sprayingSlot !== slot) return
+      this.sprayingSlot = null
+      this.sprayEndsAt = 0
+      this.emitFromDevice(`DONE ${slot}`)
+    })
+  }
+
+  private handleStop(): void {
+    const slot = this.sprayingSlot
+    this.sprayingSlot = null
+    this.sprayEndsAt = 0
+    if (slot) this.later(100, () => this.emitFromDevice(`DONE ${slot}`))
+  }
+
+  private emitStatus(): void {
+    const remain = Math.max(0, this.sprayEndsAt - Date.now())
+    if (this.sprayingSlot && remain > 0) {
+      this.emitFromDevice(`STATUS SPRAYING ${this.sprayingSlot} ${Math.round(remain)}`)
+    } else {
+      this.emitFromDevice('STATUS IDLE 0 0')
+    }
   }
 
   private emitFromDevice(raw: string): void {
     this.log('rx', raw)
-    const message = parseDeviceMessage(raw)
+    const message = parseLine(raw)
     if (message) this.messageEmitter.emit(message)
   }
+
+  // ───────────────── 订阅 ─────────────────
 
   onConnectionChange(listener: (state: ConnectionState) => void): Unsubscribe {
     return this.connectionEmitter.subscribe(listener)

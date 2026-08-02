@@ -23,13 +23,16 @@ import { ensureBlePermissions } from './permissions'
 import {
   DEVICE_NAME_PREFIX,
   LEGACY,
+  LineBuffer,
   NUS,
   PREFERRED_MTU,
   SCAN_SERVICE_UUIDS,
+  buildRaw,
+  buildSpray,
   decodePayload,
-  encodeCommand,
-  parseDeviceMessage,
-  toHex,
+  encodePayload,
+  parseLine,
+  toHexFromText,
 } from './protocol'
 import type {
   BleLogEntry,
@@ -70,6 +73,8 @@ export class BleDeviceTransport implements DeviceTransport {
   private stateSub: Subscription | null = null
   private scanTimer: ReturnType<typeof setTimeout> | null = null
   private poweredOn = false
+  /** 按 \n 重组分包，见 protocol.ts 的说明 */
+  private lineBuffer = new LineBuffer()
 
   private connectionEmitter = new Emitter<ConnectionState>()
   private devicesEmitter = new Emitter<DiscoveredDevice[]>()
@@ -345,17 +350,19 @@ export class BleDeviceTransport implements DeviceTransport {
           if (this.connected) this.log('system', `通知订阅中断：${describeError(error)}`)
           return
         }
-        const raw = decodePayload(characteristic?.value)
-        if (raw.length === 0) return
+        const chunk = decodePayload(characteristic?.value)
+        if (chunk.length === 0) return
 
-        this.log('rx', raw, toHex(characteristic?.value))
-
-        const message = parseDeviceMessage(raw)
-        if (!message) return
-        if (message.kind === 'ready') {
-          this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪' })
+        // 一个通知里可能有半条、一条或多条消息，交给缓冲区按 \n 切分
+        for (const line of this.lineBuffer.push(chunk)) {
+          this.log('rx', line, toHexFromText(line))
+          const message = parseLine(line)
+          if (!message) continue
+          if (message.kind === 'ready') {
+            this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪' })
+          }
+          this.messageEmitter.emit(message)
         }
-        this.messageEmitter.emit(message)
       },
     )
   }
@@ -397,6 +404,7 @@ export class BleDeviceTransport implements DeviceTransport {
   }
 
   private cleanupConnection(): void {
+    this.lineBuffer.reset()
     this.notifySub?.remove()
     this.notifySub = null
     this.disconnectSub?.remove()
@@ -408,8 +416,16 @@ export class BleDeviceTransport implements DeviceTransport {
   // ───────────────── 发送 ─────────────────
 
   async send(command: SprayCommand): Promise<boolean> {
+    return this.writeLine(buildSpray(command.slot))
+  }
+
+  async sendRaw(line: string): Promise<boolean> {
+    return this.writeLine(buildRaw(line))
+  }
+
+  private async writeLine(line: string): Promise<boolean> {
     if (!this.poweredOn) {
-      this.setState({ summary: '蓝牙不可用，无法发送喷香指令' })
+      this.setState({ summary: '蓝牙不可用，无法发送指令' })
       return false
     }
     const device = this.connected
@@ -419,8 +435,8 @@ export class BleDeviceTransport implements DeviceTransport {
       return false
     }
 
-    const payload = encodeCommand(command.code)
     try {
+      const payload = encodePayload(line)
       if (channel.writeWithResponse) {
         await device.writeCharacteristicWithResponseForService(
           channel.serviceUUID,
@@ -434,7 +450,8 @@ export class BleDeviceTransport implements DeviceTransport {
           payload,
         )
       }
-      this.log('tx', command.code, toHex(payload))
+      const shown = line.trimEnd()
+      this.log('tx', shown, toHexFromText(shown))
       return true
     } catch (error) {
       const reason = describeError(error)

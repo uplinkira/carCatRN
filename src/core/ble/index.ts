@@ -17,16 +17,23 @@ import type { DeviceTransport } from './types'
 
 export * from './types'
 export {
-  DEVICE_NAME_PREFIX,
+  ACK_TIMEOUT_MS,
   DEFAULT_PAYLOAD_LIMIT,
+  DEFAULT_SPRAY_MS,
+  DEVICE_NAME_PREFIX,
+  DONE_GRACE_MS,
   LEGACY,
   NUS,
-  SPRAY_CODES,
+  SLOTS,
+  buildPing,
+  buildStatus,
+  buildStop,
   describeDeviceMessage,
-  parseDeviceMessage,
+  isSlot,
+  parseLine,
   willTruncate,
 } from './protocol'
-export type { DeviceMessage } from './protocol'
+export type { DeviceMessage, Slot } from './protocol'
 export { ensureBlePermissions } from './permissions'
 export { transportInfo, TRANSPORT_INFO } from './transportInfo'
 export type { TransportInfo } from './transportInfo'

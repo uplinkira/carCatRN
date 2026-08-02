@@ -15,9 +15,9 @@ import { EmptyState } from '@/components/misc/EmptyState'
 import { Screen } from '@/components/misc/Screen'
 import { StatusDot } from '@/components/misc/StatusDot'
 import { AppText } from '@/components/misc/Text'
-import { NUS, SPRAY_CODES, transportInfo } from '@/core/ble'
+import { DEFAULT_SPRAY_MS, NUS, transportInfo } from '@/core/ble'
 import type { BleLogEntry } from '@/core/ble'
-import { NATIVE_FAMILIES, commandForFamily } from '@/models'
+import { ATOMIZERS } from '@/models'
 import { useStore } from '@/store'
 import { alpha, colors, radius, spacing } from '@/theme'
 import { formatLogTime } from '@/utils/date'
@@ -26,7 +26,7 @@ export default function BleDebugScreen() {
   const connection = useStore((s) => s.connection)
   const bleLog = useStore((s) => s.bleLog)
   const clearBleLog = useStore((s) => s.clearBleLog)
-  const sprayFamily = useStore((s) => s.sprayFamily)
+  const sendRaw = useStore((s) => s.sendRawCommand)
   const transportKind = useStore((s) => s.transportKind)
   const transport = transportInfo(transportKind)
 
@@ -73,7 +73,9 @@ export default function BleDebugScreen() {
             <ParamRow label="Service" value={NUS.SERVICE} />
             <ParamRow label="RX (写)" value={NUS.RX} />
             <ParamRow label="TX (通知)" value={NUS.TX} />
-            <ParamRow label="指令码" value={SPRAY_CODES.join(' / ')} />
+            <ParamRow label="喷香指令" value={'SPRAY 1 / 2 / 3'} />
+            <ParamRow label="单次时长" value={`${DEFAULT_SPRAY_MS / 1000} 秒（以 ACK 回报为准）`} />
+            <ParamRow label="协议版本" value="v2 · 行协议，每条以 \n 结尾" />
           </GlassCard>
 
           <GlassCard>
@@ -81,25 +83,40 @@ export default function BleDebugScreen() {
             <AppText token="captionS" color={colors.textMuted} style={styles.hint}>
               绕过业务逻辑直接写特征，用来确认固件收没收到
             </AppText>
+
             <View style={styles.codeRow}>
-              {NATIVE_FAMILIES.map((family) => {
-                const command = commandForFamily(family)
-                return (
-                  <Pressable
-                    key={family}
-                    accessibilityRole="button"
-                    onPress={() => void sprayFamily(family)}
-                    style={({ pressed }) => [styles.codeButton, pressed && styles.pressed]}
-                  >
-                    <AppText token="monoM" color={colors.brandGold}>
-                      {command.code}
-                    </AppText>
-                    <AppText token="captionS" color={colors.textMuted}>
-                      {family}
-                    </AppText>
-                  </Pressable>
-                )
-              })}
+              {ATOMIZERS.map((atomizer) => (
+                <Pressable
+                  key={atomizer.slot}
+                  accessibilityRole="button"
+                  accessibilityLabel={`发送 SPRAY ${atomizer.slot}`}
+                  onPress={() => void sendRaw(`SPRAY ${atomizer.slot}`)}
+                  style={({ pressed }) => [styles.codeButton, pressed && styles.pressed]}
+                >
+                  <AppText token="monoM" color={colors.brandGold}>
+                    SPRAY {atomizer.slot}
+                  </AppText>
+                  <AppText token="captionS" color={colors.textMuted} numberOfLines={1}>
+                    {atomizer.name}
+                  </AppText>
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={styles.codeRow}>
+              {(['STOP', 'STATUS', 'PING'] as const).map((cmd) => (
+                <Pressable
+                  key={cmd}
+                  accessibilityRole="button"
+                  accessibilityLabel={`发送 ${cmd}`}
+                  onPress={() => void sendRaw(cmd)}
+                  style={({ pressed }) => [styles.codeButton, pressed && styles.pressed]}
+                >
+                  <AppText token="monoM" color={colors.textSecondary}>
+                    {cmd}
+                  </AppText>
+                </Pressable>
+              ))}
             </View>
           </GlassCard>
 

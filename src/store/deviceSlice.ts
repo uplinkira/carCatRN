@@ -2,18 +2,26 @@
  * 设备状态。这是 App 里唯一知道「设备现在什么样」的地方。
  *
  * 开发原则 §2.5：每次蓝牙操作失败，UI 都要有人话反馈。所以这里维护两条文案：
- * - connection.summary  设备/连接层面的状态（"正在搜索..."、"设备已断开"）
- * - lastCommandMessage  指令层面的反馈（"设备已执行喷香指令 5"）
- * 两条分开，是因为它们的生命周期不同，混在一起会互相覆盖。
+ * - connection.summary  连接层面（"正在搜索..."、"设备已断开"）
+ * - lastCommandMessage  指令层面（"开始喷香，约 10 秒"）
+ * 两条分开，是因为生命周期不同，混在一起会互相覆盖。
+ *
+ * ⭐ 喷香会话（spray）是这个 slice 最复杂的部分，见 SpraySession 的注释。
  */
 import type { StateCreator } from 'zustand'
 
-import type { BleLogEntry, ConnectionState, DiscoveredDevice, TransportKind } from '@/core/ble'
-import { describeDeviceMessage } from '@/core/ble'
+import { ACK_TIMEOUT_MS, DEFAULT_SPRAY_MS, DONE_GRACE_MS, describeDeviceMessage } from '@/core/ble'
+import type {
+  BleLogEntry,
+  ConnectionState,
+  DiscoveredDevice,
+  Slot,
+  TransportKind,
+} from '@/core/ble'
 import { StorageKey, readString, writeString } from '@/core/storage'
 import type { Device, ScentFamily, ScentRecipe } from '@/models'
 import { mockDevice } from '@/mock'
-import { getDeviceService } from '@/services/deviceService'
+import { getDeviceService, type SprayOutcome } from '@/services/deviceService'
 import { haptic } from '@/theme'
 
 import type { Store } from './index'
@@ -21,29 +29,90 @@ import type { Store } from './index'
 /** 调试日志上限。联调时收发很密，不封顶会吃光内存。 */
 const LOG_LIMIT = 300
 
+/**
+ * 一次喷香的生命周期：
+ *
+ *   idle ──点击──> pending ──收到 ACK──> spraying ──收到 DONE──> idle
+ *                    │                       │
+ *                    └─ 2 秒没 ACK ─> idle    └─ 时长+3秒没 DONE ─> idle（兜底）
+ *
+ * 为什么要拆这么细：喷香固定 10 秒，这 10 秒里按钮必须锁住并显示倒计时，
+ * 否则用户会连点，设备只会回 BUSY，体验很差。
+ * 而固件可能没实现 DONE，所以必须有本地兜底，不然按钮永远解不开。
+ */
+export interface SpraySession {
+  phase: 'idle' | 'pending' | 'spraying'
+  slot: Slot | null
+  /** 香水名，倒计时文案里显示 */
+  label: string
+  /** 本次总时长，以 ACK 回报的为准 */
+  durationMs: number
+  /** 结束时刻的时间戳，倒计时靠它算 */
+  endsAt: number
+}
+
+const IDLE_SESSION: SpraySession = {
+  phase: 'idle',
+  slot: null,
+  label: '',
+  durationMs: DEFAULT_SPRAY_MS,
+  endsAt: 0,
+}
+
+/** 模块级定时器：不放进 store，避免参与状态比较引发多余渲染 */
+let ackTimer: ReturnType<typeof setTimeout> | null = null
+let doneTimer: ReturnType<typeof setTimeout> | null = null
+let tickTimer: ReturnType<typeof setInterval> | null = null
+
+function clearSprayTimers(): void {
+  if (ackTimer) clearTimeout(ackTimer)
+  if (doneTimer) clearTimeout(doneTimer)
+  if (tickTimer) clearInterval(tickTimer)
+  ackTimer = null
+  doneTimer = null
+  tickTimer = null
+}
+
 export interface DeviceSlice {
   device: Device
   connection: ConnectionState
   discovered: DiscoveredDevice[]
   lastCommandMessage: string
   bleLog: BleLogEntry[]
-  /** 当前用的是原生蓝牙 / 浏览器蓝牙 / Mock，UI 要显眼地告诉用户 */
   transportKind: TransportKind
-  /** 上次连接过的设备，用于"重连上次设备" */
   lastDeviceId: string | null
+  /** 固件版本，来自 READY */
+  firmware: string | null
 
-  /** 订阅传输层事件。在根布局挂载时调一次，返回清理函数。 */
+  /** ⭐ 当前喷香会话 */
+  spray: SpraySession
+  /** 倒计时剩余秒数，每 200ms 刷新；idle 时为 0 */
+  sprayRemainSec: number
+
   initDevice: () => () => void
   startScan: () => Promise<void>
   stopScan: () => Promise<void>
   connectDevice: (deviceId: string) => Promise<void>
   disconnectDevice: () => Promise<void>
+
   sprayFamily: (family: ScentFamily) => Promise<boolean>
   sprayRecipe: (recipe: ScentRecipe) => Promise<boolean>
   replayRecipe: (recipe: ScentRecipe) => Promise<boolean>
+  spraySlot: (slot: Slot, label: string) => Promise<boolean>
+  stopSpray: () => Promise<void>
+  queryStatus: () => Promise<void>
+  pingDevice: () => Promise<void>
+  /** 调试页用：直接发一行原始指令 */
+  sendRawCommand: (line: string) => Promise<void>
+
   clearBleLog: () => void
-  /** 内部用：统一处理一次喷香的触感与文案 */
-  afterSpray: (ok: boolean, feedback: string) => void
+
+  /** 内部用：进入 pending，返回 false 表示当前不能喷（忙碌中） */
+  beginSpray: (label: string) => boolean
+  /** 内部用：处理一次喷香请求的结果 */
+  handleSprayOutcome: (outcome: SprayOutcome) => boolean
+  /** 内部用：结束当前会话 */
+  endSpray: (message?: string) => void
 }
 
 export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set, get) => ({
@@ -59,6 +128,9 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
   bleLog: [],
   transportKind: 'mock',
   lastDeviceId: readString(StorageKey.lastDeviceId),
+  firmware: null,
+  spray: IDLE_SESSION,
+  sprayRemainSec: 0,
 
   initDevice: () => {
     const service = getDeviceService()
@@ -77,6 +149,11 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
           },
         }))
 
+        // 断开时必须清掉喷香会话，否则按钮会一直锁着
+        if (connection.status !== 'ready' && get().spray.phase !== 'idle') {
+          get().endSpray('设备已断开，喷香中断')
+        }
+
         if (connection.status === 'ready' && connection.deviceId) {
           writeString(StorageKey.lastDeviceId, connection.deviceId)
           set({ lastDeviceId: connection.deviceId })
@@ -87,8 +164,86 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
 
       service.onMessage((message) => {
         set({ lastCommandMessage: describeDeviceMessage(message) })
-        if (message.kind === 'ack') haptic.success()
-        if (message.kind === 'ignored') haptic.warning()
+
+        switch (message.kind) {
+          case 'ready':
+            set((state) => ({
+              firmware: message.firmware,
+              device: { ...state.device, firmwareVersion: message.firmware },
+            }))
+            break
+
+          case 'ack': {
+            // 设备确认开喷。以它回报的时长为准，不用本地假设值。
+            if (ackTimer) clearTimeout(ackTimer)
+            ackTimer = null
+
+            const endsAt = Date.now() + message.durationMs
+            set((state) => ({
+              spray: {
+                phase: 'spraying',
+                slot: message.slot,
+                label: state.spray.label || `${message.slot} 号`,
+                durationMs: message.durationMs,
+                endsAt,
+              },
+              sprayRemainSec: Math.ceil(message.durationMs / 1000),
+            }))
+            haptic.success()
+            get().consumeForSlot(message.slot)
+
+            if (tickTimer) clearInterval(tickTimer)
+            tickTimer = setInterval(() => {
+              const remain = Math.max(0, get().spray.endsAt - Date.now())
+              set({ sprayRemainSec: Math.ceil(remain / 1000) })
+            }, 200)
+
+            // 固件可能没实现 DONE，本地兜底解锁，否则按钮永远点不动
+            if (doneTimer) clearTimeout(doneTimer)
+            doneTimer = setTimeout(() => {
+              if (get().spray.phase === 'spraying') {
+                get().endSpray('喷香应已结束（设备未回报完成）')
+              }
+            }, message.durationMs + DONE_GRACE_MS)
+            break
+          }
+
+          case 'done':
+            get().endSpray('喷香完成')
+            break
+
+          case 'busy':
+            // 设备忙说明这次没喷成，会话退回 idle
+            haptic.warning()
+            get().endSpray()
+            break
+
+          case 'error':
+            haptic.error()
+            get().endSpray()
+            break
+
+          case 'status':
+            // 设备主动纠正状态：它说在喷，我们就同步倒计时
+            if (message.spraying && message.slot && message.remainMs > 0) {
+              set({
+                spray: {
+                  phase: 'spraying',
+                  slot: message.slot,
+                  label: `${message.slot} 号`,
+                  durationMs: message.remainMs,
+                  endsAt: Date.now() + message.remainMs,
+                },
+                sprayRemainSec: Math.ceil(message.remainMs / 1000),
+              })
+            } else if (get().spray.phase !== 'idle') {
+              get().endSpray()
+            }
+            break
+
+          default:
+            break
+        }
       }),
 
       service.onLog((entry) => {
@@ -96,7 +251,10 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
       }),
     ]
 
-    return () => unsubs.forEach((off) => off())
+    return () => {
+      clearSprayTimers()
+      unsubs.forEach((off) => off())
+    }
   },
 
   startScan: async () => {
@@ -115,43 +273,89 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
 
   disconnectDevice: async () => {
     await getDeviceService().disconnect()
+    get().endSpray()
     set({ lastCommandMessage: '连接设备后可直接喷香' })
   },
 
   sprayFamily: async (family) => {
-    const ok = await getDeviceService().sprayFamily(family)
-    get().afterSpray(ok, `正在喷香「${family}」`)
-    return ok
+    if (!get().beginSpray(family)) return false
+    return get().handleSprayOutcome(await getDeviceService().sprayFamily(family, 'quick'))
   },
 
   sprayRecipe: async (recipe) => {
-    const ok = await getDeviceService().sprayRecipe(recipe)
-    get().afterSpray(ok, `正在喷香「${recipe.name}」`)
-    if (ok) get().consumeForRecipe(recipe)
-    return ok
+    if (!get().beginSpray(recipe.name)) return false
+    return get().handleSprayOutcome(await getDeviceService().sprayRecipe(recipe, 'recipe'))
   },
 
   replayRecipe: async (recipe) => {
-    const ok = await getDeviceService().replayRecipe(recipe)
-    get().afterSpray(ok, `正在重放「${recipe.name}」`)
-    if (ok) get().consumeForRecipe(recipe)
-    return ok
+    if (!get().beginSpray(recipe.name)) return false
+    return get().handleSprayOutcome(await getDeviceService().sprayRecipe(recipe, 'replay'))
+  },
+
+  spraySlot: async (slot, label) => {
+    if (!get().beginSpray(label)) return false
+    return get().handleSprayOutcome(
+      await getDeviceService().sprayCommand({ slot, label, origin: 'manual' }),
+    )
+  },
+
+  stopSpray: async () => {
+    await getDeviceService().stopSpray()
+    get().endSpray('已请求停止喷香')
+  },
+
+  queryStatus: async () => {
+    await getDeviceService().queryStatus()
+  },
+
+  pingDevice: async () => {
+    await getDeviceService().ping()
+  },
+
+  sendRawCommand: async (line) => {
+    haptic.light()
+    await getDeviceService().sendRaw(line)
   },
 
   clearBleLog: () => set({ bleLog: [] }),
 
-  afterSpray: (ok, feedback) => {
-    if (ok) {
-      haptic.medium()
-      set((state) => ({
-        connection: { ...state.connection, summary: feedback },
-        lastCommandMessage: '指令已发送，等待设备响应',
-      }))
-    } else {
+  beginSpray: (label) => {
+    if (get().spray.phase !== 'idle') {
+      // 本地就挡掉连点，不用等设备回 BUSY，反馈更快
       haptic.warning()
-      // 失败文案由传输层写进 connection.summary（它才知道具体失败原因），
-      // 这里只负责把它同步到指令栏，保证用户在任何页面都看得到。
-      set((state) => ({ lastCommandMessage: state.connection.summary }))
+      set({ lastCommandMessage: `正在喷「${get().spray.label}」，请等待结束` })
+      return false
     }
+    set({ spray: { ...IDLE_SESSION, phase: 'pending', label } })
+    return true
+  },
+
+  handleSprayOutcome: (outcome) => {
+    if (outcome.ok) {
+      haptic.medium()
+      // 等 ACK。超时说明设备没搭理我们。
+      if (ackTimer) clearTimeout(ackTimer)
+      ackTimer = setTimeout(() => {
+        if (get().spray.phase === 'pending') {
+          haptic.error()
+          get().endSpray('设备无响应，请检查连接')
+        }
+      }, ACK_TIMEOUT_MS)
+      return true
+    }
+
+    haptic.warning()
+    clearSprayTimers()
+    set({ spray: IDLE_SESSION, sprayRemainSec: 0, lastCommandMessage: outcome.reason })
+    return false
+  },
+
+  endSpray: (message) => {
+    clearSprayTimers()
+    set((state) => ({
+      spray: IDLE_SESSION,
+      sprayRemainSec: 0,
+      lastCommandMessage: message ?? state.lastCommandMessage,
+    }))
   },
 })

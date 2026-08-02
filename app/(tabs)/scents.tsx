@@ -7,7 +7,13 @@ import { GlassCard } from '@/components/cards/GlassCard'
 import { Screen } from '@/components/misc/Screen'
 import { AppText } from '@/components/misc/Text'
 import { BottleLevel } from '@/components/scent/BottleLevel'
-import { BOTTLE_LOW_THRESHOLD, heroImage, scentFamilyEmoji, type LibraryScent } from '@/models'
+import {
+  BOTTLE_LOW_THRESHOLD,
+  heroImage,
+  isLoadedFamily,
+  scentFamilyEmoji,
+  type LibraryScent,
+} from '@/models'
 import { useStore } from '@/store'
 import { alpha, colors, radius, scentColor, spacing } from '@/theme'
 
@@ -38,7 +44,7 @@ export default function ScentsScreen() {
       </View>
 
       <GlassCard>
-        <AppText token="labelL">当前装载</AppText>
+        <AppText token="labelL">当前装载（3 个雾化器）</AppText>
         <View style={styles.bottles}>
           {bottles.map((bottle) => (
             <BottleLevel key={bottle.id} bottle={bottle} />
@@ -66,7 +72,7 @@ export default function ScentsScreen() {
                   baseNotes: [],
                   intensity: 0.7,
                   durationMinutes: 8,
-                  bottleRatios: { A: 1 },
+                  bottleRatios: { '1': 1 },
                 })
               }
             />
@@ -79,6 +85,8 @@ export default function ScentsScreen() {
 
 function ScentTile({ scent, onSpray }: { scent: LibraryScent; onSpray: () => void }) {
   const tint = scentColor(scent.family)
+  // 机器上只有 3 个雾化器，没装的香调不给点，省得点了才报错
+  const loaded = isLoadedFamily(scent.family)
   return (
     <View style={[styles.tile, { borderColor: alpha(tint, 0.3) }]}>
       <View style={styles.tileHeader}>
@@ -102,12 +110,18 @@ function ScentTile({ scent, onSpray }: { scent: LibraryScent; onSpray: () => voi
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`喷香 ${scent.name}`}
+        accessibilityState={{ disabled: !loaded }}
+        disabled={!loaded}
         onPress={onSpray}
         style={({ pressed }) => [styles.tileAction, pressed && styles.pressed]}
       >
-        <Ionicons name="sparkles-outline" size={13} color={tint} />
-        <AppText token="labelM" color={tint}>
-          喷这个
+        <Ionicons
+          name={loaded ? 'sparkles-outline' : 'remove-circle-outline'}
+          size={13}
+          color={loaded ? tint : colors.textMuted}
+        />
+        <AppText token="labelM" color={loaded ? tint : colors.textMuted}>
+          {loaded ? '喷这个' : '未装载'}
         </AppText>
       </Pressable>
     </View>

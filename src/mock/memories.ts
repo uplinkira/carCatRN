@@ -12,10 +12,15 @@ export function makeRecipe(name: string, family: ScentFamily): ScentRecipe {
     baseNotes: ['琥珀'],
     intensity: 0.7,
     durationMinutes: 8,
-    bottleRatios: { A: 0.6, B: 0.4 },
+    bottleRatios: { '1': 0.6, '2': 0.4 },
   }
 }
 
+/**
+ * 6 张卡片里有 4 张是当前装载的香调（可远程复现），
+ * 2 张是没装载的（东方 / 草本）—— 刻意保留，用来演示
+ * 「机器上没装这个香水」的诚实提示，而不是偷偷喷成别的味道。
+ */
 export const mockMemories: Memory[] = [
   {
     id: 'memory_1',
@@ -52,7 +57,7 @@ export const mockMemories: Memory[] = [
     title: '城市早晨',
     subtitle: '2026 · 春 · 城市道路',
     date: daysAgo(7),
-    recipe: makeRecipe('晨间咖啡', '美食'),
+    recipe: makeRecipe('晨间咖啡', '柑橘'),
     emotion: '活力',
     sceneType: '城市道路',
     locationName: '广州 · 珠江新城',

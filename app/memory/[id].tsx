@@ -17,7 +17,7 @@ import { EmptyState } from '@/components/misc/EmptyState'
 import { Screen } from '@/components/misc/Screen'
 import { AppText } from '@/components/misc/Text'
 import { ScentChip } from '@/components/scent/ScentChip'
-import { emotionEmoji, heroImage, isNativeFamily, sceneIcon } from '@/models'
+import { emotionEmoji, heroImage, isLoadedFamily, sceneIcon } from '@/models'
 import { useStore } from '@/store'
 import { alpha, colors, radius, scentColor, spacing } from '@/theme'
 import { formatDate } from '@/utils/date'
@@ -45,7 +45,7 @@ export default function MemoryDetailScreen() {
 
   const tint = scentColor(memory.recipe.family)
   const source = memory.imageName === 'Hero/Sunset' ? heroImage.Sunset : heroImage.Sky
-  const fallback = !isNativeFamily(memory.recipe.family)
+  const notLoaded = !isLoadedFamily(memory.recipe.family)
 
   async function handleReplay() {
     if (!memory) return
@@ -118,12 +118,12 @@ export default function MemoryDetailScreen() {
           </View>
         </GlassCard>
 
-        {fallback && (
+        {notLoaded && (
           <View style={styles.warning}>
             <Ionicons name="information-circle-outline" size={15} color={colors.statusWarning} />
             <AppText token="captionM" color={colors.statusWarning} style={styles.flex}>
-              固件目前只有 4 路泵，「{memory.recipe.family}
-              」会回落到最接近的一路，实际气味与配方有差异
+              机器上当前没装「{memory.recipe.family}
+              」香水，这张卡片无法远程复现。换装对应香水后即可。
             </AppText>
           </View>
         )}

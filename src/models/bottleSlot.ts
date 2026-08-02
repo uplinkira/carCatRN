@@ -1,11 +1,12 @@
 /** 香瓶槽位。1:1 迁移自 Models/BottleSlot.swift */
 import { z } from 'zod'
 
+import { SLOTS } from './atomizer'
 import { scentFamilySchema } from './scentFamily'
 
 export const bottleSlotSchema = z.object({
-  /** 'A'~'D'，与固件的槽位编号一致 */
-  id: z.string(),
+  /** '1'~'3'，与固件的雾化器编号一致，见 models/atomizer.ts */
+  id: z.enum(SLOTS),
   scentName: z.string(),
   family: scentFamilySchema,
   /** 剩余量 0..1 */

@@ -5,6 +5,7 @@
  * 把"下一步是什么、什么时候推进"和"怎么画"彻底分开，出问题时能一眼定位。
  * 动画实现是 P4 的事，这个机器现在就可以先跑通。
  */
+import { ATOMIZERS } from '@/models'
 import type { ScentFamily } from '@/models'
 
 export const CAPTURE_STEPS = [
@@ -64,7 +65,8 @@ export function progress(step: CaptureStep): number {
  * 演示时同一个场景必须每次都出同一个香，否则讲不清楚。
  */
 export function chooseFamily(seed: number): ScentFamily {
-  const pool: ScentFamily[] = ['海洋', '柑橘', '花香', '木质']
+  // 只从机器上真的装了的香水里挑，否则走到喷香那步会失败
+  const pool = ATOMIZERS
   const picked = pool[Math.abs(seed) % pool.length]
-  return picked ?? '海洋'
+  return picked?.family ?? '海洋'
 }

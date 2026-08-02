@@ -1,35 +1,31 @@
 /**
- * 快捷喷香。对应 Swift 版 Features/Home/QuickSprayBar.swift
+ * 喷香键。整个 App 最常被点的按钮，也是硬件 demo 的主角。
  *
- * 这是整个 App 里最常被点的按钮，也是硬件 demo 的主角。
- * 开发原则 §2.5：失败必须可见 —— 未连接时点下去要明确说"为什么没喷"，
- * 不能只是没反应。
+ * 硬件是 3 个雾化器、单次固定 10 秒，所以这里的核心不是"发个指令"，
+ * 而是**把那 10 秒表达清楚**：
+ *
+ * - 按下后按钮立刻锁住，显示倒计时秒数和进度条，用户知道正在喷、还剩多久
+ * - 其余按钮同时变灰 —— 设备一次只能喷一个，让人点了也白点很糟
+ * - 喷完自动恢复；固件没回 DONE 时靠 store 的兜底解锁，不会卡死
+ * - 失败必须有人话：没连设备、香调没装载、设备无响应，三种说法各不相同
  */
-import { useState } from 'react'
+import { Ionicons } from '@expo/vector-icons'
 import { Pressable, StyleSheet, View } from 'react-native'
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
 
 import { AppText } from '@/components/misc/Text'
-import { NATIVE_FAMILIES, scentFamilyEmoji, type ScentFamily } from '@/models'
+import { ATOMIZERS, scentFamilyEmoji, type Atomizer } from '@/models'
 import { useStore } from '@/store'
 import { alpha, colors, radius, scentColor, spacing } from '@/theme'
 
-const FEEDBACK_MS = 2200
-
 export function QuickSprayBar() {
-  const sprayFamily = useStore((s) => s.sprayFamily)
+  const spray = useStore((s) => s.spray)
+  const remainSec = useStore((s) => s.sprayRemainSec)
   const lastCommandMessage = useStore((s) => s.lastCommandMessage)
-  const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null)
+  const spraySlot = useStore((s) => s.spraySlot)
+  const stopSpray = useStore((s) => s.stopSpray)
 
-  async function handlePress(family: ScentFamily) {
-    const ok = await sprayFamily(family)
-    setFeedback(
-      ok
-        ? { text: `✨ 正在喷香「${family}」`, isError: false }
-        : { text: useStore.getState().lastCommandMessage, isError: true },
-    )
-    setTimeout(() => setFeedback(null), FEEDBACK_MS)
-  }
+  const busy = spray.phase !== 'idle'
 
   return (
     <View style={styles.root}>
@@ -41,42 +37,114 @@ export function QuickSprayBar() {
       </View>
 
       <View style={styles.buttons}>
-        {NATIVE_FAMILIES.map((family) => (
-          <SprayButton key={family} family={family} onPress={() => handlePress(family)} />
+        {ATOMIZERS.map((atomizer) => (
+          <SprayButton
+            key={atomizer.slot}
+            atomizer={atomizer}
+            active={spray.slot === atomizer.slot}
+            phase={spray.phase}
+            remainSec={remainSec}
+            progress={progressOf(spray.endsAt, spray.durationMs)}
+            disabled={busy && spray.slot !== atomizer.slot}
+            onPress={() => void spraySlot(atomizer.slot, atomizer.name)}
+          />
         ))}
       </View>
 
-      {feedback && (
-        <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(180)}>
-          <AppText
-            token="labelM"
-            color={feedback.isError ? colors.statusError : colors.brandGold}
-            style={styles.feedback}
+      {spray.phase === 'spraying' && (
+        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="停止喷香"
+            onPress={() => void stopSpray()}
+            style={({ pressed }) => [styles.stopButton, pressed && styles.pressed]}
           >
-            {feedback.text}
-          </AppText>
+            <Ionicons name="stop-circle-outline" size={14} color={colors.textSecondary} />
+            <AppText token="labelM" color={colors.textSecondary}>
+              停止
+            </AppText>
+          </Pressable>
         </Animated.View>
       )}
     </View>
   )
 }
 
-function SprayButton({ family, onPress }: { family: ScentFamily; onPress: () => void }) {
-  const tint = scentColor(family)
+/** 剩余进度 0..1，用于按钮底部的进度条 */
+function progressOf(endsAt: number, durationMs: number): number {
+  if (endsAt <= 0 || durationMs <= 0) return 0
+  const remain = Math.max(0, endsAt - Date.now())
+  return Math.min(1, Math.max(0, remain / durationMs))
+}
+
+interface ButtonProps {
+  atomizer: Atomizer
+  active: boolean
+  phase: 'idle' | 'pending' | 'spraying'
+  remainSec: number
+  progress: number
+  disabled: boolean
+  onPress: () => void
+}
+
+function SprayButton({
+  atomizer,
+  active,
+  phase,
+  remainSec,
+  progress,
+  disabled,
+  onPress,
+}: ButtonProps) {
+  const tint = scentColor(atomizer.family)
+  const spraying = active && phase === 'spraying'
+  const pending = active && phase === 'pending'
+
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`喷香 ${family}`}
+      accessibilityLabel={`喷香 ${atomizer.name}`}
+      accessibilityState={{ disabled: disabled || active, busy: spraying }}
+      disabled={disabled || active}
       onPress={onPress}
       style={({ pressed }) => [
         styles.button,
-        { borderColor: alpha(tint, 0.45), backgroundColor: alpha(tint, 0.14) },
+        {
+          borderColor: alpha(tint, active ? 0.9 : 0.45),
+          backgroundColor: alpha(tint, active ? 0.24 : 0.14),
+        },
+        disabled && styles.dimmed,
         pressed && styles.pressed,
       ]}
     >
-      <AppText token="bodyL">{scentFamilyEmoji[family]}</AppText>
-      <AppText token="labelM" color={tint}>
-        {family}
+      {/* 剩余时间进度条：从满到空，直观表达「还在喷」 */}
+      {spraying && (
+        <View
+          style={[
+            styles.progress,
+            { width: `${progress * 100}%`, backgroundColor: alpha(tint, 0.35) },
+          ]}
+        />
+      )}
+
+      <AppText token="bodyL">{scentFamilyEmoji[atomizer.family]}</AppText>
+
+      {spraying ? (
+        <AppText token="labelM" color={tint}>
+          {remainSec}s
+        </AppText>
+      ) : pending ? (
+        <AppText token="labelM" color={colors.textMuted}>
+          发送中
+        </AppText>
+      ) : (
+        <AppText token="labelM" color={tint} numberOfLines={1}>
+          {atomizer.family}
+        </AppText>
+      )}
+
+      <AppText token="captionS" color={colors.textMuted} numberOfLines={1}>
+        {atomizer.name}
       </AppText>
     </Pressable>
   )
@@ -94,7 +162,24 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.m,
     borderRadius: radius.l,
     borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
+  progress: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+  },
+  dimmed: { opacity: 0.35 },
   pressed: { opacity: 0.72, transform: [{ scale: 0.97 }] },
-  feedback: { textAlign: 'center' },
+  stopButton: {
+    flexDirection: 'row',
+    alignSelf: 'center',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.l,
+    paddingVertical: spacing.s,
+    borderRadius: radius.pill,
+    backgroundColor: alpha(colors.brandCream, 0.08),
+  },
 })
