@@ -15,7 +15,10 @@
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
     "web": "expo start --web",
     "web:https": "expo start --web --https",
-    "build:web": "expo export --platform web"
+    "build:web": "expo export --platform web",
+    "ios:device": "expo run:ios --device",
+    "android:device": "expo run:android --device",
+    "android:apk": "expo prebuild --platform android && cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
     "@expo/metro-runtime": "~4.0.0",

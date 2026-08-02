@@ -43,35 +43,31 @@ npm install
 | 模拟器（看 UI） | `npm start` → 按 `i` | ❌ 自动切 Mock |
 | **真机联调** | 见下 | ✅ 真实 BLE |
 
-真机必须出 **dev build**，因为 `react-native-ble-plx` 是原生模块，**Expo Go 跑不了**：
+真机必须出 **dev build**，因为 `react-native-ble-plx` 是原生模块，**Expo Go 跑不了**。
+
+**零成本路线：本地 Xcode 直装。** 只要 Mac + Xcode + 免费 Apple ID，不花钱：
 
 ```bash
-npm install -g eas-cli
-eas login
-
-# ⚠️ 容易漏的一步：先登记【要装 App 的那台 iPhone】的 UDID
-#    这里的 device 指 iPhone，和 ESP32 无关。
-#    苹果的 Ad Hoc 分发是白名单机制，没登记的手机装不上。
-eas device:create
-
-npm run build:dev:ios      # 首次 10~20 分钟
-# 用 iPhone 的 Safari 打开 EAS 给的链接安装（Chrome 不行）
-
-npm start                  # dev client 模式，手机连本机 JS 服务器
+npx expo prebuild --platform ios --clean   # 生成 ios/ 工程，只需首次
+npm run ios:device                         # 编译并装到连着线的 iPhone
 ```
 
-> 联调阶段其实**不建议走 EAS**。你人和设备都在现场，本地 Xcode 直装更快、
-> 增量编译 1~2 分钟、也不用登记 UDID：
->
-> ```bash
-> npx expo prebuild --platform ios --clean
-> npx expo run:ios --device      # --device 指连着线的 iPhone
-> ```
->
-> 完整步骤见 [真机联调手册](docs/plan/iphone_esp32_debug_guide.md)。
+之后每天开工只要 `npm start`，改代码手机即时刷新。
 
-需要：Mac + 付费或免费 Apple 开发者账号。
-免费账号签名 **7 天过期**，联调期间要反复重装。
+免费 Apple ID 的限制：
+
+| 限制 | 说明 |
+|---|---|
+| **签名 7 天过期** | 第 8 天 App 闪退，重跑 `npm run ios:device` 即可 |
+| 同时最多 3 个 App | 同一免费账号 |
+| 只能装到自己连线的手机 | 发给别人见下方「怎么发给别人」 |
+| 不能用 TestFlight / Ad Hoc | 这两个都要付费账号（99 美元/年） |
+
+> **EAS 云端打包（`eas build`）需要付费开发者账号**，且 `eas-cli 21.x` 与本项目的
+> Expo SDK 52 有版本代差，读 `app.config.ts` 会报
+> `Cannot read properties of undefined (reading 'CommonJS')`。
+> 当前不用管它——本地 Xcode 路线不经过 eas-cli。
+> `eas.json` 和 `build:dev:*` 脚本先留着，将来买了账号再用。
 
 第一次调用蓝牙时系统会弹权限框，文案来自 `app.config.ts` 里的
 `NSBluetoothAlwaysUsageDescription`。**这条缺了 App 会直接崩，不是报错是崩。**
@@ -83,10 +79,16 @@ npm start                  # dev client 模式，手机连本机 JS 服务器
 | 模拟器（看 UI） | `npm start` → 按 `a` | ❌ 自动切 Mock |
 | **真机联调** | 见下 | ✅ 真实 BLE |
 
+Android **没有苹果那套签名限制，分发是完全免费的**：
+
 ```bash
-npm run build:dev:android  # 产出 apk，直接装
-npm start
+npm run android:device     # 本地编译并装到连线的 Android 手机
+npm run android:apk        # 产出 release apk，可以直接发给任何人
+# 产物在 android/app/build/outputs/apk/release/app-release.apk
 ```
+
+`.apk` 微信、网盘、U 盘随便发，对方点开就能装，不用登记设备、不用审核、不过期。
+**如果固件同事有安卓机，让他用安卓——能省掉 iOS 的全部麻烦。**
 
 Android 的蓝牙权限模型按版本分裂，代码里已经分好支
 （[`src/core/ble/permissions.ts`](src/core/ble/permissions.ts)）：
@@ -207,7 +209,15 @@ assets/images/       从 Assets.xcassets 迁入
 5. 连上后在 BLE 调试页直接点指令码按钮，绕过所有业务逻辑打到传输层
 6. 每条报文都有明文 + 十六进制 + 毫秒时间戳
 
-协议约定见 [`docs/plan/ble_protocol.md`](docs/plan/ble_protocol.md)，那份是发给固件同事的。
+### 三份联调文档
+
+| 文档 | 给谁 |
+|---|---|
+| [iPhone 真机联调手册](docs/plan/iphone_esp32_debug_guide.md) | 用 iPhone 调试的人 |
+| [安卓真机联调手册](docs/plan/android_esp32_debug_guide.md) | 用安卓调试、或要出 apk 发给别人 |
+| [BLE 协议约定](docs/plan/ble_protocol.md) | **发给固件同事** |
+
+> ⚠️ `docs/` 在 .gitignore 里，这三份不进版本库，需要共享请手动发送。
 
 ---
 
@@ -218,7 +228,10 @@ assets/images/       从 Assets.xcassets 迁入
 | `npm start` | dev client 模式（iOS / Android 真机） |
 | `npm run web` | 浏览器跑 |
 | `npm run web:https` | 浏览器跑（https，Web BLE 需要） |
-| `npm run build:dev:ios` / `:android` | 出 dev build |
+| `npm run ios:device` | 本地编译装到连线的 iPhone（免费路线） |
+| `npm run android:device` | 本地编译装到连线的 Android 手机 |
+| `npm run android:apk` | 产出可分发的 release apk（免费） |
+| `npm run build:dev:ios` / `:android` | EAS 云端出包（**需付费账号**，暂不可用） |
 | `npm run build:web` | 导出静态 web 产物到 `dist/` |
 | `npm run typecheck` | `tsc --noEmit`，CI 必过 |
 | `npm run lint` | ESLint + Prettier |
