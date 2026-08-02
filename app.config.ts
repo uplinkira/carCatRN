@@ -79,7 +79,18 @@ const config: ExpoConfig = {
       'expo-build-properties',
       {
         ios: { deploymentTarget: '15.1' },
-        android: { minSdkVersion: 24, compileSdkVersion: 35, targetSdkVersion: 35 },
+        android: {
+          minSdkVersion: 24,
+          compileSdkVersion: 35,
+          targetSdkVersion: 35,
+          // ⚠️ 必须显式钉住 Kotlin 版本，否则安卓 release 构建会失败。
+          // 原因：RN 模板里 classpath('org.jetbrains.kotlin:kotlin-gradle-plugin')
+          // 没写版本号，实际解析成 1.9.24；而 expo-modules-core 按
+          // rootProject.ext.kotlinVersion(=1.9.25) 选了 Compose 编译器 1.5.15。
+          // 两者不匹配 → :expo-modules-core:compileReleaseKotlin 直接报错。
+          // 设了这个值，expo-build-properties 会把 classpath 改写成带版本的形式。
+          kotlinVersion: '1.9.25',
+        },
       },
     ],
     ['expo-camera', { cameraPermission: '拍摄场景照片以生成气味记忆卡片。' }],
