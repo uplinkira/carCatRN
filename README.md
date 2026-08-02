@@ -79,16 +79,103 @@ npm run ios:device                         # 编译并装到连着线的 iPhone
 | 模拟器（看 UI） | `npm start` → 按 `a` | ❌ 自动切 Mock |
 | **真机联调** | 见下 | ✅ 真实 BLE |
 
-Android **没有苹果那套签名限制，分发是完全免费的**：
+Android **没有苹果那套签名限制，分发完全免费**：apk 微信、网盘、U 盘随便发，
+对方点开就装，不用登记设备、不用审核、不过期。
+**要给别人装 App，这是唯一的免费路径。**
+
+#### 第一次：装构建环境（约 30 分钟，一次性）
 
 ```bash
-npm run android:device     # 本地编译并装到连线的 Android 手机
-npm run android:apk        # 产出 release apk，可以直接发给任何人
-# 产物在 android/app/build/outputs/apk/release/app-release.apk
+# JDK 17 —— 用 formula 不用 cask，不需要 sudo 密码
+# ⚠️ 必须 17，装 21/23 会编译失败
+brew install openjdk@17
+
+# Android 命令行工具 —— 不用装完整 Android Studio
+brew install --cask android-commandlinetools
 ```
 
-`.apk` 微信、网盘、U 盘随便发，对方点开就能装，不用登记设备、不用审核、不过期。
-**如果固件同事有安卓机，让他用安卓——能省掉 iOS 的全部麻烦。**
+写进 `~/.zshrc`：
+
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17
+export ANDROID_HOME=/opt/homebrew/share/android-commandlinetools
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+```
+
+`source ~/.zshrc` 后装 SDK 组件：
+
+```bash
+yes | sdkmanager --licenses
+sdkmanager --install "platform-tools" "platforms;android-35" \
+  "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+```
+
+> **NDK 和 CMake 不能省**——mmkv / reanimated / skia 都要编译 C++。
+> NDK 版本由 RN 0.76 决定，改版本前先 `grep ndkVersion android/build.gradle`。
+
+自查，三条都有输出才算齐：
+
+```bash
+java -version && echo $ANDROID_HOME && adb version
+```
+
+#### 出 apk
+
+```bash
+npm run android:apk
+# 产物：android/app/build/outputs/apk/release/app-release.apk（约 60~80 MB）
+```
+
+apk 是**独立的**——JS 已打包进去，不需要连你的电脑，也不会过期。
+对方安装时首次要允许「安装未知来源应用」。
+
+> 签名用的是 Expo 默认的 debug keystore，装机、长期使用都没问题。
+> 上 Google Play 才需要正式 keystore。
+
+#### ⚠️ 国内网络：先换 Gradle 镜像
+
+首次构建要下 `gradle-8.10.2-all.zip`（217MB）。**官方源 services.gradle.org 在国内实测 0 KB/s**，
+而 Gradle wrapper 不支持断点续传、超时就从头再来，会无限失败。
+
+实测速度：
+
+| 源 | 速度 |
+|---|---|
+| 华为镜像 | **4~10 MB/s** ✅ |
+| 腾讯镜像 | 2.2 MB/s |
+| 官方 services.gradle.org | 0 KB/s ❌ |
+
+解决办法——手动下好放进 wrapper 缓存，让它跳过下载：
+
+```bash
+# 1. 从镜像下（22 秒搞定）
+curl -fL -C - --retry 8 --retry-all-errors \
+  -o /tmp/gradle-8.10.2-all.zip \
+  https://mirrors.huaweicloud.com/gradle/gradle-8.10.2-all.zip
+
+# 2. 校验完整
+unzip -tq /tmp/gradle-8.10.2-all.zip && echo OK
+
+# 3. 放进缓存目录，注意文件名必须是最终名（不能是 .part）
+D=$(ls -d ~/.gradle/wrapper/dists/gradle-8.10.2-all/*/ | head -1)
+rm -f "$D"/*.part "$D"/*.lck
+cp /tmp/gradle-8.10.2-all.zip "$D/gradle-8.10.2-all.zip"
+```
+
+> 踩过的坑：只把文件命名成 `.part` 是没用的。wrapper 只认最终的 `.zip`，
+> 看到没有就重新下载，还会把你补好的 `.part` 清成 0 字节。
+
+依赖下载慢的话，也可以在 `android/build.gradle` 的 `repositories` 里加阿里云镜像。
+
+#### 插线直装（联调用）
+
+```bash
+npm run android:device
+```
+
+手机先开「开发者选项 → USB 调试」。走 debug 版，改代码即时刷新。
+
+完整流程见 [安卓真机联调手册](docs/plan/android_esp32_debug_guide.md)。
 
 Android 的蓝牙权限模型按版本分裂，代码里已经分好支
 （[`src/core/ble/permissions.ts`](src/core/ble/permissions.ts)）：
