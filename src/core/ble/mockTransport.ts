@@ -5,7 +5,7 @@
  * 1. 模拟器上没有蓝牙，UI 开发不能因此停摆
  * 2. 演示现场硬件翻车时，一个开关切过来继续演
  *
- * **它严格按 docs/plan/ble_protocol.md 行事**：回 READY / ACK / DONE / BUSY，
+ * **它严格按根目录的 ble_protocol.md 行事**：回 READY / ACK / DONE / BUSY，
  * 喷香真的占用 10 秒。所以倒计时 UI、忙碌拒绝、按钮锁定这些都能在模拟器上测出来。
  */
 import type { SprayCommand } from '@/models'

@@ -1,7 +1,7 @@
 /**
  * ⭐ BLE 协议唯一真源 · v2
  *
- * 规范见 docs/plan/ble_protocol.md。固件改协议时，App 侧只改这一个文件。
+ * 规范见仓库根目录的 ble_protocol.md。固件改协议时，App 侧只改这一个文件。
  * 其他任何文件都不许出现裸 UUID、裸指令字符串或裸槽位号。
  *
  * v2 相对 v1 的变化（v1 是照旧 SwiftUI 原型猜的，已作废）：
