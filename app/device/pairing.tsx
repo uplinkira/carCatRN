@@ -33,6 +33,7 @@ export default function PairingScreen() {
   const stopScan = useStore((s) => s.stopScan)
   const connectDevice = useStore((s) => s.connectDevice)
   const disconnectDevice = useStore((s) => s.disconnectDevice)
+  const ensureDevice = useStore((s) => s.ensureDevice)
 
   const scanning = connection.status === 'scanning'
   const connected = connection.status === 'ready' || connection.status === 'connected'
@@ -40,6 +41,12 @@ export default function PairingScreen() {
     connection.status === 'poweredOff' ||
     connection.status === 'unauthorized' ||
     connection.status === 'unsupported'
+
+  // 蓝牙在这里才初始化 —— 首页/相册/香水都不需要它，
+  // 用户想先逛逛就不该被弹权限框，更不该被卡住。
+  useEffect(() => {
+    ensureDevice()
+  }, [ensureDevice])
 
   // 离开页面时停掉扫描：BLE 扫描很耗电，忘了停是最常见的续航问题
   useEffect(() => {

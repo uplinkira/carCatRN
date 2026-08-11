@@ -7,6 +7,7 @@
  * 3. 手动发指令的按钮，绕过所有业务逻辑直接打到传输层
  */
 import { Stack } from 'expo-router'
+import { useEffect } from 'react'
 import { FlatList, Pressable, StyleSheet, View } from 'react-native'
 
 import { BrandButton } from '@/components/buttons/BrandButton'
@@ -27,6 +28,11 @@ export default function BleDebugScreen() {
   const bleLog = useStore((s) => s.bleLog)
   const clearBleLog = useStore((s) => s.clearBleLog)
   const sendRaw = useStore((s) => s.sendRawCommand)
+  const ensureDevice = useStore((s) => s.ensureDevice)
+
+  useEffect(() => {
+    ensureDevice()
+  }, [ensureDevice])
   const transportKind = useStore((s) => s.transportKind)
   const transport = transportInfo(transportKind)
 

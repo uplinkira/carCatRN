@@ -48,7 +48,7 @@ export function DeviceStatusCard() {
 
           {/* 连接摘要必须常驻可见：失败原因、扫描进度全靠它 */}
           <AppText token="captionM" color={colors.textMuted} numberOfLines={2}>
-            {connection.summary}
+            {online ? connection.summary : '未连接设备 · 相册与香水库可正常浏览'}
           </AppText>
         </View>
       </View>

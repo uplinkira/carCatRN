@@ -16,7 +16,25 @@ import type { z } from 'zod'
 
 export { StorageKey } from './keys'
 
-const mmkv = new MMKV({ id: 'haqimi' })
+/**
+ * ⚠️ 这行在模块加载期执行，抛异常会让整个 store 建不起来 → 白屏。
+ * MMKV 是原生模块，Expo Go 或链接异常时会失败，所以必须兜住。
+ * 兜不住时退化为内存存储：这次会话内能用，重启丢失，但 App 起得来。
+ */
+let mmkv: Pick<MMKV, 'getString' | 'getBoolean' | 'set' | 'delete'>
+try {
+  mmkv = new MMKV({ id: 'haqimi' })
+} catch (error) {
+  console.warn('[storage] MMKV 不可用，退化为内存存储（重启后数据丢失）', error)
+  const memory = new Map<string, string | boolean>()
+  mmkv = {
+    getString: (k: string) => memory.get(k) as string | undefined,
+    getBoolean: (k: string) => memory.get(k) as boolean | undefined,
+    set: (k: string, v: string | boolean | number | Uint8Array) =>
+      void memory.set(k, v as string | boolean),
+    delete: (k: string) => void memory.delete(k),
+  } as typeof mmkv
+}
 
 export function readJson<T>(key: string, schema: z.ZodType<T>, fallback: T): T {
   const raw = mmkv.getString(key)

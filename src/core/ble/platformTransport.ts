@@ -23,5 +23,13 @@ function needsMock(): boolean {
 
 export function createTransport(forceMock: boolean): DeviceTransport {
   if (forceMock || needsMock()) return new MockDeviceTransport()
-  return new BleDeviceTransport()
+
+  // 原生模块可能因为没出 dev build、链接失败等原因构造不出来。
+  // 这时回落到 Mock，让 App 其余部分照常可用，而不是整个崩掉。
+  try {
+    return new BleDeviceTransport()
+  } catch (error) {
+    console.warn('[ble] BleManager 创建失败，回落到模拟模式', error)
+    return new MockDeviceTransport()
+  }
 }

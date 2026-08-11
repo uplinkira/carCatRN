@@ -64,6 +64,14 @@ let ackTimer: ReturnType<typeof setTimeout> | null = null
 let doneTimer: ReturnType<typeof setTimeout> | null = null
 let tickTimer: ReturnType<typeof setInterval> | null = null
 
+/** ensureDevice 建立的订阅，卸载时统一清理 */
+let bleUnsubs: (() => void)[] = []
+
+function teardownBle(): void {
+  bleUnsubs.forEach((off) => off())
+  bleUnsubs = []
+}
+
 function clearSprayTimers(): void {
   if (ackTimer) clearTimeout(ackTimer)
   if (doneTimer) clearTimeout(doneTimer)
@@ -89,7 +97,21 @@ export interface DeviceSlice {
   /** 倒计时剩余秒数，每 200ms 刷新；idle 时为 0 */
   sprayRemainSec: number
 
+  /** 蓝牙传输层是否已初始化（懒加载，用到才建） */
+  bleInitialized: boolean
+
+  /** 根布局挂载时调用。**不碰蓝牙**，只返回清理函数。 */
   initDevice: () => () => void
+  /**
+   * 真正初始化蓝牙。幂等。
+   *
+   * 只在用户确实需要蓝牙时调用（进配对页、进调试页、按喷香键）。
+   * 启动时不调用的原因有两个：
+   * 1. iOS 上创建 CBCentralManager 会立刻弹权限框，一进 App 就弹很唐突
+   * 2. 原生模块异常时不能连累启动流程，App 必须能进去看相册和香水
+   */
+  ensureDevice: () => void
+
   startScan: () => Promise<void>
   stopScan: () => Promise<void>
   connectDevice: (deviceId: string) => Promise<void>
@@ -119,10 +141,11 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
   device: mockDevice,
   connection: {
     status: 'disconnected',
-    summary: '正在初始化蓝牙...',
+    summary: '未连接设备',
     deviceId: null,
     deviceName: null,
   },
+  bleInitialized: false,
   discovered: [],
   lastCommandMessage: '连接设备后可直接喷香',
   bleLog: [],
@@ -133,8 +156,40 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
   sprayRemainSec: 0,
 
   initDevice: () => {
-    const service = getDeviceService()
-    set({ transportKind: service.transportKind, connection: service.getState() })
+    // 启动时什么都不做。蓝牙等用户真正需要时再初始化，见 ensureDevice。
+    return () => {
+      clearSprayTimers()
+      teardownBle()
+    }
+  },
+
+  ensureDevice: () => {
+    if (get().bleInitialized) return
+
+    let service: ReturnType<typeof getDeviceService>
+    try {
+      service = getDeviceService()
+    } catch (error) {
+      // 原生模块不可用（缺 dev build、模块没链接等）。
+      // 不能让它连累整个 App —— 其余功能照常可用。
+      console.warn('[ble] 初始化失败，蓝牙功能不可用', error)
+      set({
+        bleInitialized: true,
+        connection: {
+          status: 'unsupported',
+          summary: '蓝牙不可用（当前运行环境不支持），其余功能不受影响',
+          deviceId: null,
+          deviceName: null,
+        },
+      })
+      return
+    }
+
+    set({
+      bleInitialized: true,
+      transportKind: service.transportKind,
+      connection: service.getState(),
+    })
 
     const unsubs = [
       service.onConnectionChange((connection) => {
@@ -251,13 +306,11 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
       }),
     ]
 
-    return () => {
-      clearSprayTimers()
-      unsubs.forEach((off) => off())
-    }
+    bleUnsubs = unsubs
   },
 
   startScan: async () => {
+    get().ensureDevice()
     haptic.light()
     await getDeviceService().startScan()
   },
@@ -278,21 +331,25 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
   },
 
   sprayFamily: async (family) => {
+    get().ensureDevice()
     if (!get().beginSpray(family)) return false
     return get().handleSprayOutcome(await getDeviceService().sprayFamily(family, 'quick'))
   },
 
   sprayRecipe: async (recipe) => {
+    get().ensureDevice()
     if (!get().beginSpray(recipe.name)) return false
     return get().handleSprayOutcome(await getDeviceService().sprayRecipe(recipe, 'recipe'))
   },
 
   replayRecipe: async (recipe) => {
+    get().ensureDevice()
     if (!get().beginSpray(recipe.name)) return false
     return get().handleSprayOutcome(await getDeviceService().sprayRecipe(recipe, 'replay'))
   },
 
   spraySlot: async (slot, label) => {
+    get().ensureDevice()
     if (!get().beginSpray(label)) return false
     return get().handleSprayOutcome(
       await getDeviceService().sprayCommand({ slot, label, origin: 'manual' }),
@@ -313,6 +370,7 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
   },
 
   sendRawCommand: async (line) => {
+    get().ensureDevice()
     haptic.light()
     await getDeviceService().sendRaw(line)
   },
