@@ -94,6 +94,8 @@ const config: ExpoConfig = {
       },
     ],
     ['expo-camera', { cameraPermission: '拍摄场景照片以生成气味记忆卡片。' }],
+    // 按 CPU 架构拆分 APK：单包 154MB → 每架构约 45MB
+    './plugins/withAbiSplit',
     ['expo-location', { locationAlwaysAndWhenInUsePermission: '记录气味发生的位置。' }],
   ],
 

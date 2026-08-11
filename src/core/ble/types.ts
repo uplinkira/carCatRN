@@ -7,6 +7,7 @@
 import type { SprayCommand } from '@/models'
 
 import type { DeviceMessage } from './protocol'
+import type { ImgChunk, PhotoMessage } from './photoProtocol'
 
 /** 连接状态机。UI 只认这几个状态，不许自己拼状态。 */
 export type ConnectionStatus =
@@ -50,6 +51,8 @@ export interface BleLogEntry {
   hex: string
 }
 
+export type PhotoMessageListener = (message: PhotoMessage) => void
+export type ImgChunkListener = (chunk: ImgChunk) => void
 export type ConnectionListener = (state: ConnectionState) => void
 export type DeviceListener = (devices: DiscoveredDevice[]) => void
 export type MessageListener = (message: DeviceMessage) => void
@@ -79,6 +82,13 @@ export interface DeviceTransport {
 
   /** 发原始行（调试页用），自动补换行符 */
   sendRaw(line: string): Promise<boolean>
+
+  /** 图片控制消息（IMG BEGIN / END / ERR），走文本通道 */
+  onPhotoMessage(listener: PhotoMessageListener): Unsubscribe
+  /** 图片二进制块，走独立的 IMG 特征 */
+  onImgChunk(listener: ImgChunkListener): Unsubscribe
+  /** 设备是否提供了 IMG 特征。false 表示固件还没实现图片传输。 */
+  supportsPhoto(): boolean
 
   onConnectionChange(listener: ConnectionListener): Unsubscribe
   onDevicesChange(listener: DeviceListener): Unsubscribe

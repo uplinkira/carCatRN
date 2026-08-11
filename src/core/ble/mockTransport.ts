@@ -12,6 +12,14 @@ import type { SprayCommand } from '@/models'
 import { Emitter } from '@/utils/emitter'
 import { makeId } from '@/utils/id'
 
+import {
+  crc32,
+  parsePhotoLine,
+  PHOTO_PRESETS,
+  type ImgChunk,
+  type PhotoMessage,
+  type PhotoPreset,
+} from './photoProtocol'
 import { DEFAULT_SPRAY_MS, isSlot, parseLine, toHexFromText, type Slot } from './protocol'
 import type { DeviceMessage } from './protocol'
 import type {
@@ -44,6 +52,15 @@ export class MockDeviceTransport implements DeviceTransport {
   private sprayingSlot: Slot | null = null
   private sprayEndsAt = 0
 
+  /** 模拟一次图片传输的状态 */
+  private photoId = 0
+  private photoBytes: Uint8Array | null = null
+  private photoChunkSize = 512
+  /** 刻意丢掉的块，用来验证补传逻辑真的有效 */
+  private droppedSeqs = new Set<number>()
+
+  private photoEmitter = new Emitter<PhotoMessage>()
+  private imgChunkEmitter = new Emitter<ImgChunk>()
   private connectionEmitter = new Emitter<ConnectionState>()
   private devicesEmitter = new Emitter<DiscoveredDevice[]>()
   private messageEmitter = new Emitter<DeviceMessage>()
@@ -167,6 +184,12 @@ export class MockDeviceTransport implements DeviceTransport {
       case 'PING':
         this.later(80, () => this.emitFromDevice('PONG'))
         break
+      case 'PHOTO':
+        this.handlePhoto(arg)
+        break
+      case 'IMG':
+        this.handleImgControl(parts)
+        break
       default:
         this.later(120, () => this.emitFromDevice('ERR UNKNOWN'))
         break
@@ -207,6 +230,91 @@ export class MockDeviceTransport implements DeviceTransport {
     if (slot) this.later(100, () => this.emitFromDevice(`DONE ${slot}`))
   }
 
+  // ───────────────── 图片传输模拟 ─────────────────
+
+  /**
+   * 生成一张假 JPEG 并按协议分块发出。
+   *
+   * 刻意丢掉两块，用来验证 App 的补传逻辑真的能工作 ——
+   * 只测顺利路径的话，等真机丢包时才发现补传没写对就晚了。
+   */
+  private handlePhoto(arg: string): void {
+    const preset = (PHOTO_PRESETS as readonly string[]).includes(arg.toUpperCase())
+      ? (arg.toUpperCase() as PhotoPreset)
+      : 'VGA'
+
+    const sizeByPreset: Record<PhotoPreset, [number, string]> = {
+      THUMB: [2 * 1024, '160x120'],
+      VGA: [35 * 1024, '640x480'],
+      XGA: [80 * 1024, '1024x768'],
+      FULL: [200 * 1024, '1600x1200'],
+    }
+    const [bytes, dimensions] = sizeByPreset[preset]
+
+    this.photoId += 1
+    const id = this.photoId
+    this.photoBytes = makeFakeJpeg(bytes)
+    const chunks = Math.ceil(bytes / this.photoChunkSize)
+
+    // 丢第 3 块和倒数第 2 块
+    this.droppedSeqs = new Set([Math.min(3, chunks - 1), Math.max(0, chunks - 2)])
+
+    this.later(400, () => {
+      this.emitFromDevice(`IMG BEGIN ${id} 1 ${bytes} ${chunks} ${dimensions}`)
+      this.pumpChunks(id, chunks, (seq) => !this.droppedSeqs.has(seq))
+      // 模拟真机吞吐：MTU 517 下约 30 KB/s
+      this.later(Math.round((bytes / 30000) * 1000), () => {
+        const data = this.photoBytes
+        if (data) this.emitFromDevice(`IMG END ${id} 1 ${crc32(data)}`)
+      })
+    })
+  }
+
+  private handleImgControl(parts: string[]): void {
+    const verb = (parts[1] ?? '').toUpperCase()
+    if (verb === 'RESEND') {
+      const seqs = (parts[4] ?? '')
+        .split(',')
+        .map((v) => Number.parseInt(v, 10))
+        .filter((n) => Number.isFinite(n))
+      // 补传时不再丢包
+      this.droppedSeqs.clear()
+      this.later(150, () => {
+        const data = this.photoBytes
+        if (!data) return
+        for (const seq of seqs) this.emitChunk(seq, data)
+        const id = Number.parseInt(parts[2] ?? '0', 10)
+        this.later(120, () => this.emitFromDevice(`IMG END ${id} 1 ${crc32(data)}`))
+      })
+    }
+    if (verb === 'ABORT') {
+      this.photoBytes = null
+      this.droppedSeqs.clear()
+    }
+  }
+
+  private pumpChunks(id: number, chunks: number, shouldSend: (seq: number) => boolean): void {
+    const data = this.photoBytes
+    if (!data) return
+    // 分散在整个传输时长里发，让进度条真的动起来
+    const totalMs = Math.round((data.length / 30000) * 1000)
+    for (let seq = 0; seq < chunks; seq += 1) {
+      if (!shouldSend(seq)) continue
+      const at = Math.round((seq / chunks) * totalMs)
+      this.later(at, () => {
+        if (this.photoId !== id) return
+        this.emitChunk(seq, data)
+      })
+    }
+  }
+
+  private emitChunk(seq: number, data: Uint8Array): void {
+    const start = seq * this.photoChunkSize
+    if (start >= data.length) return
+    const payload = data.subarray(start, Math.min(start + this.photoChunkSize, data.length))
+    this.imgChunkEmitter.emit({ seq, payload })
+  }
+
   private emitStatus(): void {
     const remain = Math.max(0, this.sprayEndsAt - Date.now())
     if (this.sprayingSlot && remain > 0) {
@@ -218,11 +326,30 @@ export class MockDeviceTransport implements DeviceTransport {
 
   private emitFromDevice(raw: string): void {
     this.log('rx', raw)
+    if (raw.startsWith('IMG ')) {
+      const photo = parsePhotoLine(raw)
+      if (photo) {
+        this.photoEmitter.emit(photo)
+        return
+      }
+    }
     const message = parseLine(raw)
     if (message) this.messageEmitter.emit(message)
   }
 
   // ───────────────── 订阅 ─────────────────
+
+  supportsPhoto(): boolean {
+    return true
+  }
+
+  onPhotoMessage(listener: (message: PhotoMessage) => void): Unsubscribe {
+    return this.photoEmitter.subscribe(listener)
+  }
+
+  onImgChunk(listener: (chunk: ImgChunk) => void): Unsubscribe {
+    return this.imgChunkEmitter.subscribe(listener)
+  }
 
   onConnectionChange(listener: (state: ConnectionState) => void): Unsubscribe {
     return this.connectionEmitter.subscribe(listener)
@@ -246,6 +373,17 @@ export class MockDeviceTransport implements DeviceTransport {
     this.connectionEmitter.clear()
     this.devicesEmitter.clear()
     this.messageEmitter.clear()
+    this.photoEmitter.clear()
+    this.imgChunkEmitter.clear()
     this.logEmitter.clear()
   }
+}
+
+/** 造一段带 JPEG 头尾的假数据，长度可控，内容确定（方便 CRC 对比） */
+function makeFakeJpeg(size: number): Uint8Array {
+  const bytes = new Uint8Array(size)
+  bytes.set([0xff, 0xd8, 0xff, 0xe0], 0)
+  for (let i = 4; i < size - 2; i += 1) bytes[i] = (i * 31) & 0xff
+  bytes.set([0xff, 0xd9], size - 2)
+  return bytes
 }

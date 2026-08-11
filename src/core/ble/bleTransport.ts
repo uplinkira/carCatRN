@@ -34,6 +34,8 @@ import {
   parseLine,
   toHexFromText,
 } from './protocol'
+import { IMG_CHARACTERISTIC, parseImgChunk, parsePhotoLine } from './photoProtocol'
+import type { ImgChunk, PhotoMessage } from './photoProtocol'
 import type {
   BleLogEntry,
   ConnectionState,
@@ -76,6 +78,12 @@ export class BleDeviceTransport implements DeviceTransport {
   /** 按 \n 重组分包，见 protocol.ts 的说明 */
   private lineBuffer = new LineBuffer()
 
+  /** IMG 特征的订阅；固件没实现图片传输时为 null */
+  private imgSub: Subscription | null = null
+  private imgAvailable = false
+
+  private photoEmitter = new Emitter<PhotoMessage>()
+  private imgChunkEmitter = new Emitter<ImgChunk>()
   private connectionEmitter = new Emitter<ConnectionState>()
   private devicesEmitter = new Emitter<DiscoveredDevice[]>()
   private messageEmitter = new Emitter<DeviceMessage>()
@@ -277,6 +285,7 @@ export class BleDeviceTransport implements DeviceTransport {
       )
 
       this.subscribeNotifications(device, channel)
+      await this.subscribeImage(device, channel.serviceUUID)
       this.watchDisconnect(device)
 
       // 有些固件不主动发 ready。这里先标 ready，收到真的 'ready' 再刷新文案，
@@ -356,6 +365,14 @@ export class BleDeviceTransport implements DeviceTransport {
         // 一个通知里可能有半条、一条或多条消息，交给缓冲区按 \n 切分
         for (const line of this.lineBuffer.push(chunk)) {
           this.log('rx', line, toHexFromText(line))
+
+          // 图片控制消息优先，剩下的才是 v2 控制协议
+          const photo = parsePhotoLine(line)
+          if (photo) {
+            this.photoEmitter.emit(photo)
+            continue
+          }
+
           const message = parseLine(line)
           if (!message) continue
           if (message.kind === 'ready') {
@@ -365,6 +382,55 @@ export class BleDeviceTransport implements DeviceTransport {
         }
       },
     )
+  }
+
+  /**
+   * 订阅图片二进制特征。
+   *
+   * 固件没实现图片传输时这个特征不存在 —— 那是正常情况，不当错误处理，
+   * 只是把 supportsPhoto() 置为 false，UI 会提示「当前固件不支持拍照」。
+   */
+  private async subscribeImage(device: BleDevice, serviceUUID: string): Promise<void> {
+    this.imgSub?.remove()
+    this.imgSub = null
+    this.imgAvailable = false
+
+    try {
+      const service = (await device.services()).find((s) => s.uuid.toLowerCase() === serviceUUID)
+      if (!service) return
+      const chars = await service.characteristics()
+      const img = chars.find((c) => c.uuid.toLowerCase() === IMG_CHARACTERISTIC)
+      if (!img) {
+        this.log('system', '固件未提供图片特征，拍照功能不可用')
+        return
+      }
+
+      this.imgAvailable = true
+      this.imgSub = device.monitorCharacteristicForService(
+        serviceUUID,
+        img.uuid,
+        (error, characteristic) => {
+          if (error) return
+          const parsed = parseImgChunk(characteristic?.value)
+          if (parsed) this.imgChunkEmitter.emit(parsed)
+        },
+      )
+      this.log('system', '图片通道已就绪')
+    } catch (error) {
+      this.log('system', `订阅图片特征失败：${describeError(error)}`)
+    }
+  }
+
+  supportsPhoto(): boolean {
+    return this.imgAvailable
+  }
+
+  onPhotoMessage(listener: (message: PhotoMessage) => void): Unsubscribe {
+    return this.photoEmitter.subscribe(listener)
+  }
+
+  onImgChunk(listener: (chunk: ImgChunk) => void): Unsubscribe {
+    return this.imgChunkEmitter.subscribe(listener)
   }
 
   private watchDisconnect(device: BleDevice): void {
@@ -405,6 +471,9 @@ export class BleDeviceTransport implements DeviceTransport {
 
   private cleanupConnection(): void {
     this.lineBuffer.reset()
+    this.imgSub?.remove()
+    this.imgSub = null
+    this.imgAvailable = false
     this.notifySub?.remove()
     this.notifySub = null
     this.disconnectSub?.remove()
@@ -486,6 +555,8 @@ export class BleDeviceTransport implements DeviceTransport {
     this.connectionEmitter.clear()
     this.devicesEmitter.clear()
     this.messageEmitter.clear()
+    this.photoEmitter.clear()
+    this.imgChunkEmitter.clear()
     this.logEmitter.clear()
     this.manager.destroy()
   }

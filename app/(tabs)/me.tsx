@@ -29,6 +29,7 @@ export default function MeScreen() {
 
   const rows: Row[] = [
     { icon: 'bluetooth-outline', label: '设备配对', href: '/device/pairing' },
+    { icon: 'camera-outline', label: '设备拍照', href: '/device/photo' },
     { icon: 'color-palette-outline', label: '设备皮肤', href: '/device/skin' },
     {
       icon: 'bug-outline',

@@ -123,8 +123,19 @@ java -version && echo $ANDROID_HOME && adb version
 
 ```bash
 npm run android:apk
-# 产物：android/app/build/outputs/apk/release/app-release.apk（约 60~80 MB）
 ```
+
+产物按 CPU 架构拆分（单包会有 154 MB，四种架构的原生库全塞在一起）：
+
+| 文件 | 大小 | 发给谁 |
+|---|---|---|
+| `app-arm64-v8a-release.apk` | **55 MB** | **绝大多数手机发这个**（2017 年后全是 arm64） |
+| `app-armeabi-v7a-release.apk` | 45 MB | 老的 32 位设备 |
+| `app-x86_64-release.apk` | 59 MB | 安卓模拟器 |
+
+都在 `android/app/build/outputs/apk/release/`。
+拆分配置在 [`plugins/withAbiSplit.js`](plugins/withAbiSplit.js)，
+**不要直接改 `android/app/build.gradle`**——那是生成物，prebuild 会冲掉。
 
 apk 是**独立的**——JS 已打包进去，不需要连你的电脑，也不会过期。
 对方安装时首次要允许「安装未知来源应用」。
@@ -303,7 +314,8 @@ assets/images/       从 Assets.xcassets 迁入
 | [iPhone 真机联调手册](docs/plan/iphone_esp32_debug_guide.md) | 用 iPhone 调试的人 |
 | [安卓真机联调手册](docs/plan/android_esp32_debug_guide.md) | 用安卓调试、或要出 apk 发给别人 |
 | [**BLE 协议规范 v2**](ble_protocol.md) | **发给固件同事**（在仓库根目录，GitHub 上可直接看） |
-| [**BLE 图片传输协议**](ble_photo_protocol.md) | **发给固件同事**，v2 的扩展，草案待评估 |
+| [**BLE 图片传输协议**](ble_photo_protocol.md) | **发给固件同事**，v2 的扩展，App 侧已实现 |
+| [开发计划](dev_plan_carcat.md) | 架构、决策记录、路线图、已知欠账 |
 
 > ⚠️ `docs/` 在 .gitignore 里，这三份不进版本库，需要共享请手动发送。
 

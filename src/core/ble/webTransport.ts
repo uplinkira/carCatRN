@@ -35,6 +35,8 @@ import {
   parseLine,
   toHexFromText,
 } from './protocol'
+import { IMG_CHARACTERISTIC, parsePhotoLine } from './photoProtocol'
+import type { ImgChunk, PhotoMessage } from './photoProtocol'
 import type { DeviceMessage } from './protocol'
 import type {
   BleLogEntry,
@@ -91,6 +93,12 @@ export class WebDeviceTransport implements DeviceTransport {
   /** 按 \n 重组分包，见 protocol.ts */
   private lineBuffer = new LineBuffer()
 
+  private imgChar: BluetoothRemoteGATTCharacteristic | null = null
+  private onImgValue: ((event: Event) => void) | null = null
+  private imgAvailable = false
+
+  private photoEmitter = new Emitter<PhotoMessage>()
+  private imgChunkEmitter = new Emitter<ImgChunk>()
   private connectionEmitter = new Emitter<ConnectionState>()
   private devicesEmitter = new Emitter<DiscoveredDevice[]>()
   private messageEmitter = new Emitter<DeviceMessage>()
@@ -221,6 +229,7 @@ export class WebDeviceTransport implements DeviceTransport {
       }
       device.addEventListener('gattserverdisconnected', this.onDisconnected)
 
+      await this.subscribeImage(server, channel.serviceUUID)
       this.log('system', `通道就绪 service=${channel.serviceUUID.slice(0, 8)}`)
       this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪' })
     } catch (error) {
@@ -258,17 +267,28 @@ export class WebDeviceTransport implements DeviceTransport {
   private handleIncoming(value: DataView | undefined): void {
     if (!value) return
     const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
-    const text = new TextDecoder().decode(bytes)
-    if (text.trim().length === 0) return
+    const chunk = new TextDecoder().decode(bytes)
+    if (chunk.length === 0) return
 
-    this.log('rx', text.trim(), toHexFromText(text))
+    // 一个通知里可能有半条、一条或多条消息，交给缓冲区按 \n 切分。
+    // 不做这步的话，设备连发两条时会粘成一条被丢弃。
+    for (const line of this.lineBuffer.push(chunk)) {
+      this.log('rx', line, toHexFromText(line))
 
-    const message = parseLine(text)
-    if (!message) return
-    if (message.kind === 'ready') {
-      this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪' })
+      // 图片控制消息优先，剩下的才是 v2 控制协议
+      const photo = parsePhotoLine(line)
+      if (photo) {
+        this.photoEmitter.emit(photo)
+        continue
+      }
+
+      const message = parseLine(line)
+      if (!message) continue
+      if (message.kind === 'ready') {
+        this.setState({ status: 'ready', summary: '设备在线，指令通道已就绪' })
+      }
+      this.messageEmitter.emit(message)
     }
-    this.messageEmitter.emit(message)
   }
 
   async disconnect(): Promise<void> {
@@ -287,8 +307,54 @@ export class WebDeviceTransport implements DeviceTransport {
     })
   }
 
+  /** 固件没实现图片传输时这个特征不存在，属于正常情况 */
+  private async subscribeImage(
+    server: BluetoothRemoteGATTServer,
+    serviceUUID: string,
+  ): Promise<void> {
+    this.imgAvailable = false
+    try {
+      const service = await server.getPrimaryService(serviceUUID)
+      const img = await service.getCharacteristic(IMG_CHARACTERISTIC)
+      await img.startNotifications()
+      this.onImgValue = (event: Event) => {
+        const target = event.target as BluetoothRemoteGATTCharacteristic
+        const value = target.value
+        if (!value) return
+        const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+        if (bytes.length <= 2) return
+        const seq = (bytes[0] ?? 0) | ((bytes[1] ?? 0) << 8)
+        this.imgChunkEmitter.emit({ seq, payload: bytes.subarray(2) })
+      }
+      img.addEventListener('characteristicvaluechanged', this.onImgValue)
+      this.imgChar = img
+      this.imgAvailable = true
+      this.log('system', '图片通道已就绪')
+    } catch {
+      this.log('system', '固件未提供图片特征，拍照功能不可用')
+    }
+  }
+
+  supportsPhoto(): boolean {
+    return this.imgAvailable
+  }
+
+  onPhotoMessage(listener: (message: PhotoMessage) => void): Unsubscribe {
+    return this.photoEmitter.subscribe(listener)
+  }
+
+  onImgChunk(listener: (chunk: ImgChunk) => void): Unsubscribe {
+    return this.imgChunkEmitter.subscribe(listener)
+  }
+
   private cleanup(): void {
     this.lineBuffer.reset()
+    if (this.imgChar && this.onImgValue) {
+      this.imgChar.removeEventListener('characteristicvaluechanged', this.onImgValue)
+    }
+    this.imgChar = null
+    this.onImgValue = null
+    this.imgAvailable = false
     if (this.notifyChar && this.onValueChanged) {
       this.notifyChar.removeEventListener('characteristicvaluechanged', this.onValueChanged)
     }
@@ -358,6 +424,8 @@ export class WebDeviceTransport implements DeviceTransport {
     this.connectionEmitter.clear()
     this.devicesEmitter.clear()
     this.messageEmitter.clear()
+    this.photoEmitter.clear()
+    this.imgChunkEmitter.clear()
     this.logEmitter.clear()
   }
 }

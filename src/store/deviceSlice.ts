@@ -22,6 +22,7 @@ import { StorageKey, readString, writeString } from '@/core/storage'
 import type { Device, ScentFamily, ScentRecipe } from '@/models'
 import { mockDevice } from '@/mock'
 import { getDeviceService, type SprayOutcome } from '@/services/deviceService'
+import { teardownPhoto } from './photoSlice'
 import { haptic } from '@/theme'
 
 import type { Store } from './index'
@@ -70,6 +71,7 @@ let bleUnsubs: (() => void)[] = []
 function teardownBle(): void {
   bleUnsubs.forEach((off) => off())
   bleUnsubs = []
+  teardownPhoto()
 }
 
 function clearSprayTimers(): void {
@@ -307,6 +309,8 @@ export const createDeviceSlice: StateCreator<Store, [], [], DeviceSlice> = (set,
     ]
 
     bleUnsubs = unsubs
+    // 图片通道跟着一起接上
+    get().initPhoto()
   },
 
   startScan: async () => {
