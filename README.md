@@ -36,11 +36,39 @@ React Native + TypeScript，一套代码同时出 **iOS / Android / Web**。
 npm install
 ```
 
+### ⚠️ 先搞清楚：`npm start` 不能单独用
+
+```
+CommandError: No development build (com.haqimi.carcatrn) for this project is installed.
+```
+
+看到这个报错，说明你直接跑了 `npm start` 然后按 `i` / `a`。
+
+`npm start` 是 **dev-client 模式**，它只启动 JS 服务器，**前提是设备上已经装过这个 App**。
+本项目用了 `react-native-ble-plx` 等原生模块，**Expo Go 跑不了**，所以必须先自己编译安装一次。
+
+**第一次必须先 build，之后才能只用 `npm start`：**
+
+| 目标 | 第一次（编译并安装） | 之后每天 |
+|---|---|---|
+| iOS 模拟器 | `npx expo run:ios` | `npm start` → 按 `i` |
+| iOS 真机 | `npm run ios:device`（插线） | `npm start` |
+| 安卓真机/模拟器 | `npm run android:device` | `npm start` → 按 `a` |
+| 已有 apk 的安卓机 | `adb install -r <apk路径>` | `npm start` |
+| 浏览器 | 不用 build | `npm run web` |
+
+> **只想看 UI、不碰硬件的话，`npx expo run:ios` 最快。**
+> 模拟器没有蓝牙，会自动切 Mock —— 而 Mock 是严格按协议写的：
+> 喷香真占 10 秒、传图真分块还刻意丢包重传。所以倒计时、忙碌拒绝、
+> 图片进度条、CRC 校验**全都能在模拟器上验证**，不用等固件。
+
+---
+
 ### 🍎 iOS
 
 | 场景 | 命令 | BLE |
 |---|---|---|
-| 模拟器（看 UI） | `npm start` → 按 `i` | ❌ 自动切 Mock |
+| 模拟器（看 UI） | `npx expo run:ios` | ❌ 自动切 Mock |
 | **真机联调** | 见下 | ✅ 真实 BLE |
 
 真机必须出 **dev build**，因为 `react-native-ble-plx` 是原生模块，**Expo Go 跑不了**。
@@ -76,7 +104,7 @@ npm run ios:device                         # 编译并装到连着线的 iPhone
 
 | 场景 | 命令 | BLE |
 |---|---|---|
-| 模拟器（看 UI） | `npm start` → 按 `a` | ❌ 自动切 Mock |
+| 模拟器（看 UI） | `npx expo run:android` | ❌ 自动切 Mock |
 | **真机联调** | 见下 | ✅ 真实 BLE |
 
 Android **没有苹果那套签名限制，分发完全免费**：apk 微信、网盘、U 盘随便发，
@@ -325,7 +353,8 @@ assets/images/       从 Assets.xcassets 迁入
 
 | 命令 | 作用 |
 |---|---|
-| `npm start` | dev client 模式（iOS / Android 真机） |
+| `npm start` | dev client 模式，**要求设备上已装过 dev build** |
+| `npx expo run:ios` | 编译并装到 iOS 模拟器（首次必须先跑这个） |
 | `npm run web` | 浏览器跑 |
 | `npm run web:https` | 浏览器跑（https，Web BLE 需要） |
 | `npm run ios:device` | 本地编译装到连线的 iPhone（免费路线） |
@@ -341,6 +370,8 @@ assets/images/       从 Assets.xcassets 迁入
 
 ## 几个必须知道的坑
 
+- **`npm start` 前必须先 build 过一次**，否则报 `No development build ... is installed`。
+  这是 dev-client 模式的固有前提，不是配置错误。
 - **`babel.config.js` 里 reanimated plugin 必须是最后一项**。放错位置动画静默失效，不报错。
 - **`ios/` 和 `android/` 不进版本库**，由 `expo prebuild` 生成。改原生配置请改 `app.config.ts`。
   改完权限或插件**必须重新出 dev build**，热更新不生效。
