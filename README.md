@@ -73,6 +73,27 @@ CommandError: No development build (com.haqimi.carcatrn) for this project is ins
 
 真机必须出 **dev build**，因为 `react-native-ble-plx` 是原生模块，**Expo Go 跑不了**。
 
+#### ⚠️ 先装 CocoaPods，否则会卡住
+
+iOS 编译要 CocoaPods。没装的话 `expo run:ios` 会走到这里**看起来卡死**：
+
+```
+CocoaPods CLI not found in your PATH, installing it now.
+› Attempting to install CocoaPods CLI with Gem
+```
+
+它在用 macOS 系统 Ruby 跑 `gem install cocoapods`，而系统 gem 目录
+（`/Library/Ruby/Gems/2.6.0`）**需要 sudo**——它在等一个终端里看不见的密码提示。
+
+按 `Ctrl+C` 中断，改用 Homebrew 装，不碰系统 Ruby、不要 sudo：
+
+```bash
+brew install cocoapods
+pod --version      # 有输出就成了
+```
+
+装完重新跑 `npx expo run:ios` 即可。
+
 **零成本路线：本地 Xcode 直装。** 只要 Mac + Xcode + 免费 Apple ID，不花钱：
 
 ```bash
