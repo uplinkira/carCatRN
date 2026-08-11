@@ -303,6 +303,7 @@ assets/images/       从 Assets.xcassets 迁入
 | [iPhone 真机联调手册](docs/plan/iphone_esp32_debug_guide.md) | 用 iPhone 调试的人 |
 | [安卓真机联调手册](docs/plan/android_esp32_debug_guide.md) | 用安卓调试、或要出 apk 发给别人 |
 | [**BLE 协议规范 v2**](ble_protocol.md) | **发给固件同事**（在仓库根目录，GitHub 上可直接看） |
+| [**BLE 图片传输协议**](ble_photo_protocol.md) | **发给固件同事**，v2 的扩展，草案待评估 |
 
 > ⚠️ `docs/` 在 .gitignore 里，这三份不进版本库，需要共享请手动发送。
 
