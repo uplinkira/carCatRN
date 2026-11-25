@@ -19,7 +19,7 @@ const config: ExpoConfig = {
   splash: {
     image: './assets/splash.png',
     resizeMode: 'contain',
-    backgroundColor: '#0A0A0F',
+    backgroundColor: '#FAF9F6',
   },
 
   ios: {
@@ -42,7 +42,7 @@ const config: ExpoConfig = {
     package: 'com.haqimi.carcatrn',
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
-      backgroundColor: '#0A0A0F',
+      backgroundColor: '#FAF9F6',
     },
     permissions: [
       // Android 12+ 的新蓝牙权限模型

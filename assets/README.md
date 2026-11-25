@@ -20,9 +20,6 @@
 
 ## icon.png / adaptive-icon.png / splash.png
 
-⚠️ **当前是占位图**，直接从 `cat-sky.jpg` 和 `hero-sunset.jpg` 缩放而来，
-只是为了让 `expo prebuild` 不报错。上架前必须替换成正经设计稿：
-
-- `icon.png` — 1024×1024，不要透明通道（App Store 会拒）
-- `adaptive-icon.png` — 1024×1024，安全区在中心 66%，边缘会被系统裁成各种形状
-- `splash.png` — 建议 1284×2778 或用纯色 + 居中 logo
+- `icon.png` 为 1024 像素瓷白底图标，用于应用入口与关于页。
+- `adaptive-icon.png` 为 Android 透明前景，底色由 `app.config.ts` 指定。
+- `splash.png` 以透明背景叠在瓷白启动屏上。

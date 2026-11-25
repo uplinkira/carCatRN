@@ -242,3 +242,7 @@ npm run typecheck && npm run lint
 ```
 
 环境搭建、国内 Gradle 镜像、各平台坑位见 [README](README.md)。
+
+## 2026-11-25 品牌标志接入
+
+- 启动图标、启动屏和关于页复用石墨灰彩尾标志，Android 自适应图标分离前景与瓷白底。

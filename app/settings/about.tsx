@@ -1,6 +1,6 @@
 /** 关于。对应 Swift 版 Features/Me/AboutView.swift */
 import { Stack } from 'expo-router'
-import { StyleSheet, View } from 'react-native'
+import { Image, StyleSheet, View } from 'react-native'
 
 import { GlassCard } from '@/components/cards/GlassCard'
 import { Screen } from '@/components/misc/Screen'
@@ -24,6 +24,7 @@ export default function AboutScreen() {
       />
       <Screen scroll>
         <View style={styles.header}>
+          <Image source={require('../../assets/icon.png')} style={styles.logo} accessibilityLabel="HaQimi Store" />
           <AppText token="displayL">气味相册</AppText>
           <AppText token="bodyS" color={colors.textSecondary}>
             自驾气味相册 —— 把前挡风玻璃里的风景，变成此刻香气、永久 live 记忆。
@@ -54,6 +55,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  logo: { width: 72, height: 72, borderRadius: 16 },
   header: { gap: spacing.s, paddingTop: spacing.l },
   row: {
     flexDirection: 'row',
